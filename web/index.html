@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>xbox-emu · Phase 0 scaffold</title>
+  </head>
+  <body>
+    <main>
+      <p class="eyebrow">PHASE 0 · FOUNDATIONS</p>
+      <h1>xbox-emu</h1>
+      <p class="lede">The original Xbox in a browser tab. Scaffold only — no emulator core is loaded yet.</p>
+      <section id="checks" aria-label="Platform checks">
+        <div class="check" data-check="isolation">
+          <span class="dot"></span><span>Cross-origin isolation</span><strong>checking…</strong>
+        </div>
+        <div class="check" data-check="sab">
+          <span class="dot"></span><span>SharedArrayBuffer</span><strong>checking…</strong>
+        </div>
+        <div class="check" data-check="webgpu">
+          <span class="dot"></span><span>WebGPU</span><strong>checking…</strong>
+        </div>
+      </section>
+      <footer>GPL-2.0 · ROMs, BIOS and disc images are supplied by the user and never bundled.</footer>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

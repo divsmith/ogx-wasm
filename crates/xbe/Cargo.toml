@@ -1,0 +1,10 @@
+[package]
+name = "xbox-xbe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "xbox-emu xbe crate (Phase 0 scaffold; implementation begins in Phase 1)"
+
+[dependencies]

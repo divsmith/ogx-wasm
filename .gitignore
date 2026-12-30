@@ -1,2 +1,47 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# JavaScript / web
+node_modules/
+/web/dist/
+/spikes/**/dist/
+/spikes/**/target/
+.vite/
+coverage/
+
+# Local toolchains and generated audio/video
+.DS_Store
+*.log
+
+# User-supplied console data — never commit
 /Xbox-Emulator-Files/
 /xbox-emulator-files/
+*.xiso
+*.iso
+*.xgd
+*.redump
+*.qcow2
+*.qcow
+*.vhd
+*.vhdx
+*.vdi
+*.xbe
+*.rom
+/Xbox*.bin
+/xbox*.bin
+/bios*.bin
+/mcpx*.bin
+
+# Game-derived captures, reference output, traces, and local artifacts
+/artifacts/
+/local-artifacts/
+/traces/
+/captures/
+/reference/
+*.trace
+*.xtr
+*.xemu-trace
+*.wav
+*.mp4
+*.webm

@@ -1,0 +1,10 @@
+[package]
+name = "xbox-x86"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "xbox-emu x86 crate (Phase 0 scaffold; implementation begins in Phase 1)"
+
+[dependencies]
