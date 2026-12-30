@@ -1,0 +1,132 @@
+# Earlier run of the same harness on a loaded host (load average 66 -> 48). Kept as evidence that
+# readback latency depends on host load. Not the official result.
+
+If the issue persists, consider filing an issue at:
+
+Disable this message by setting _ZO_DOCTOR=0.
+
+22:22  up 123 days, 23:07, 4 users, load averages: 66.82 30.75 17.11
+Spike D — 2026-12-30T06:22:10.473Z  node v26.15.1  darwin 25.6.0  Apple M1 Pro
+load average at start: 65.96 31.17 17.34
+
+=== headless-metal  headless=true  flags=["--enable-unsafe-webgpu","--use-angle=metal"]
+browser Chrome/159.0.8154.113  crossOriginIsolated=true
+adapter vendor=apple architecture=metal-3 device="" description="" isFallbackAdapter=false
+
+Uploads: 16 MiB per batch, timed to onSubmittedWorkDone. MB = 10^6 bytes.
+kind            source      chunk B  |  batch ms p50      p95      p99      max | MB/s@p50 @p95   @max | 1-write ms p50      p95      p99      max | bad
+writeBuffer     shared          4096 |             12.48    20.38    29.92    33.96 |     1344      823      494 |           0.36     1.06     1.47     5.75 | 0
+writeBuffer     shared         65536 |              9.10    12.90    14.03    14.28 |     1844     1301     1175 |           0.47     1.73     3.82     5.23 | 0
+writeBuffer     shared        262144 |             10.20    14.96    16.81    27.35 |     1645     1122      613 |           0.56     2.05     4.14     4.84 | 0
+writeBuffer     shared       1048576 |             10.66    14.25    21.03    22.69 |     1574     1178      739 |           0.99     2.19     2.91     4.54 | 0
+writeBuffer     shared       4194304 |              4.33     6.81     9.17    11.93 |     3875     2464     1406 |           1.39     2.32     3.50     8.73 | 0
+writeBuffer     shared      16777216 |              4.60     7.87    13.23    19.50 |     3651     2132      861 |           4.69     7.65     9.41    11.39 | 0
+writeBuffer     non-shared     65536 |              9.38    14.30    17.68    29.54 |     1790     1173      568 |           0.45     1.68     3.43     4.12 | 0
+writeBuffer     non-shared   1048576 |             11.06    14.45    16.79    23.95 |     1516     1161      701 |           0.93     2.03     3.74     6.56 | 0
+writeBuffer     non-shared   4194304 |              3.92     5.93     6.58     7.29 |     4280     2827     2301 |           1.40     3.04     5.11     8.85 | 0
+bc1-rgba-unorm  shared          2048 |             30.54    39.37    45.06    47.54 |      549      426      353 |           0.36     1.16     2.09     4.44 | 0
+bc1-rgba-unorm  shared         32768 |             17.69    22.21    23.73    27.80 |      948      755      603 |           0.43     0.98     1.73     2.72 | 0
+bc1-rgba-unorm  shared        524288 |              9.83    15.00    24.37    35.33 |     1707     1118      475 |           0.70     1.83     2.72     5.14 | 0
+bc2-rgba-unorm  shared          4096 |             22.89    34.65    40.87    42.00 |      733      484      399 |           0.38     1.20     2.08     3.20 | 0
+bc2-rgba-unorm  shared         65536 |             12.01    16.10    17.29    17.36 |     1396     1042      966 |           0.41     1.46     2.10     2.20 | 0
+bc2-rgba-unorm  shared       1048576 |              9.54    12.49    13.86    14.87 |     1759     1343     1128 |           1.24     5.07    12.06    23.21 | 0
+bc3-rgba-unorm  shared          4096 |             22.64    35.65    38.10    39.35 |      741      471      426 |           0.41     1.81     2.67     3.21 | 0
+bc3-rgba-unorm  shared         65536 |             11.01    15.32    18.39    22.56 |     1523     1095      744 |           0.47     1.63     2.89     3.55 | 0
+bc3-rgba-unorm  shared       1048576 |             10.51    16.22    23.94    25.32 |     1596     1034      663 |           1.23     3.07     4.90     8.18 | 0
+
+Readback 640x480 RGBA8 (1,228,800 B): machine-worker wall time from request to Atomics.wait return.
+series                                                        n  |   p50 ms   p95 ms   p99 ms   max ms | >4ms | bad frames
+render+readback back-to-back                                 1000 |     1.39     8.28    12.41    42.92 |  180 | 0
+render+readback paced 16ms                                    500 |     2.33     9.74    11.69    14.42 |  164 | 0
+copy-only readback back-to-back                               500 |     0.72     2.42     3.88     9.83 |    5 | 0
+render+readback back-to-back (postMessage wake)               500 |     1.01     7.71    11.31    12.23 |   60 | 0
+readback after 4MiB+BC3 upload, paced 16ms (informational)    250 |     3.19    12.28    15.02    25.36 |   99 | 0
+verifier rejects stale frame: true
+renderer errors: 0  page errors: 0
+
+[headless-metal] content/adapter checks: PASS
+[headless-metal] GATE upload >= 300 MB/s (slowest case, p95 batch time): 426 MB/s  PASS   [stricter, worst single batch: 353 MB/s PASS]
+[headless-metal] GATE readback <= 4 ms (render+readback, p95, back-to-back and paced): 9.74 ms  FAIL   [stricter p99: 12.41 FAIL; max: 42.92 FAIL]
+
+=== headless-default  headless=true  flags=[]
+browser Chrome/159.0.8154.113  crossOriginIsolated=true
+adapter vendor=apple architecture=metal-3 device="" description="" isFallbackAdapter=false
+
+Uploads: 16 MiB per batch, timed to onSubmittedWorkDone. MB = 10^6 bytes.
+kind            source      chunk B  |  batch ms p50      p95      p99      max | MB/s@p50 @p95   @max | 1-write ms p50      p95      p99      max | bad
+writeBuffer     shared          4096 |             15.20    20.59    24.30    25.07 |     1104      815      669 |           0.60     2.17     4.43     6.31 | 0
+writeBuffer     shared         65536 |             11.70    16.47    19.25    23.69 |     1435     1019      708 |           0.55     2.20     2.70     3.15 | 0
+writeBuffer     shared        262144 |             11.29    17.51    19.76    20.28 |     1486      958      827 |           0.65     2.05     3.06     8.01 | 0
+writeBuffer     shared       1048576 |             11.54    16.29    18.04    21.87 |     1454     1030      767 |           1.13     3.17     4.99     7.95 | 0
+writeBuffer     shared       4194304 |              5.24     7.42     8.19    10.85 |     3205     2263     1546 |           1.31     2.59     3.06     6.97 | 0
+writeBuffer     shared      16777216 |              4.21     7.25     8.89     9.93 |     3990     2313     1690 |           4.62     6.55    13.78    21.77 | 0
+writeBuffer     non-shared     65536 |              8.70    15.08    17.31    32.10 |     1928     1113      523 |           0.40     1.19     1.81     3.00 | 0
+writeBuffer     non-shared   1048576 |             10.28    12.39    13.40    13.83 |     1632     1354     1213 |           1.02     1.79     2.03     2.82 | 0
+writeBuffer     non-shared   4194304 |              5.50     9.52    11.08    13.60 |     3050     1762     1234 |           2.00     4.28     9.33    11.59 | 0
+bc1-rgba-unorm  shared          2048 |             34.99    44.21    46.92    47.74 |      479      380      351 |           0.93     2.98     4.72     5.40 | 0
+bc1-rgba-unorm  shared         32768 |             22.79    33.32    72.38   115.29 |      736      504      146 |           0.65     2.17     3.51    14.58 | 0
+bc1-rgba-unorm  shared        524288 |             12.88    17.54    19.71    23.21 |     1302      957      723 |           1.11     3.57     4.74     7.52 | 0
+bc2-rgba-unorm  shared          4096 |             27.63    39.01    40.54    47.17 |      607      430      356 |           0.45     1.51     2.86     5.08 | 0
+bc2-rgba-unorm  shared         65536 |             14.64    23.69    28.60    85.19 |     1146      708      197 |           0.59     1.98     3.39     5.22 | 0
+bc2-rgba-unorm  shared       1048576 |             10.20    14.45    15.34    15.52 |     1644     1161     1081 |           1.25     2.92     3.74     6.43 | 0
+bc3-rgba-unorm  shared          4096 |             21.80    33.56    36.00    49.13 |      770      500      341 |           0.51     2.73     3.80     7.67 | 0
+bc3-rgba-unorm  shared         65536 |             10.59    15.67    21.72    22.96 |     1585     1071      731 |           0.47     1.72     2.41     4.56 | 0
+bc3-rgba-unorm  shared       1048576 |              9.54    16.66    40.00    84.06 |     1759     1007      200 |           1.21     2.89     6.24     9.39 | 0
+
+Readback 640x480 RGBA8 (1,228,800 B): machine-worker wall time from request to Atomics.wait return.
+series                                                        n  |   p50 ms   p95 ms   p99 ms   max ms | >4ms | bad frames
+render+readback back-to-back                                 1000 |     1.08     8.63    12.14    14.97 |  175 | 0
+render+readback paced 16ms                                    500 |     2.60    10.39    12.99    18.26 |  177 | 0
+copy-only readback back-to-back                               500 |     0.68     1.39     2.96     3.75 |    0 | 0
+render+readback back-to-back (postMessage wake)               500 |     1.09     7.47    10.86    13.32 |   78 | 0
+readback after 4MiB+BC3 upload, paced 16ms (informational)    250 |     6.21    13.17    16.00    21.88 |  162 | 0
+verifier rejects stale frame: true
+renderer errors: 0  page errors: 0
+
+[headless-default] content/adapter checks: PASS
+[headless-default] GATE upload >= 300 MB/s (slowest case, p95 batch time): 380 MB/s  PASS   [stricter, worst single batch: 146 MB/s FAIL]
+[headless-default] GATE readback <= 4 ms (render+readback, p95, back-to-back and paced): 10.39 ms  FAIL   [stricter p99: 12.99 FAIL; max: 18.26 FAIL]
+
+=== headed-metal  headless=false  flags=["--enable-unsafe-webgpu","--use-angle=metal"]
+browser Chrome/159.0.8154.113  crossOriginIsolated=true
+adapter vendor=apple architecture=metal-3 device="" description="" isFallbackAdapter=false
+
+Uploads: 16 MiB per batch, timed to onSubmittedWorkDone. MB = 10^6 bytes.
+kind            source      chunk B  |  batch ms p50      p95      p99      max | MB/s@p50 @p95   @max | 1-write ms p50      p95      p99      max | bad
+writeBuffer     shared          4096 |             10.81    17.66    20.36    22.71 |     1552      950      739 |           0.65     1.71     2.89     3.81 | 0
+writeBuffer     shared         65536 |              9.73    13.49    15.03    16.08 |     1724     1244     1044 |           0.43     1.12     2.18     4.51 | 0
+writeBuffer     shared        262144 |              9.99    12.93    15.69    15.75 |     1680     1298     1066 |           0.58     1.26     2.27     6.14 | 0
+writeBuffer     shared       1048576 |             11.14    16.42    20.52    23.44 |     1506     1022      716 |           0.96     2.24     4.23    12.16 | 0
+writeBuffer     shared       4194304 |              4.90    15.44    19.50    19.61 |     3420     1087      856 |           1.54     4.38    12.10    15.90 | 0
+writeBuffer     shared      16777216 |              5.27    12.63    17.60    18.34 |     3184     1328      915 |           5.97    18.35    27.81    45.39 | 0
+writeBuffer     non-shared     65536 |             11.18    21.55    23.84    26.69 |     1500      778      629 |           0.53     1.20     8.75     9.81 | 0
+writeBuffer     non-shared   1048576 |             11.78    21.91    28.98    28.98 |     1424      766      579 |           1.18     2.48     4.05     7.11 | 0
+writeBuffer     non-shared   4194304 |              4.23     7.38     8.35     9.35 |     3966     2273     1794 |           1.38     2.95     4.96     6.18 | 0
+bc1-rgba-unorm  shared          2048 |             25.80    34.85    35.58    38.75 |      650      481      433 |           0.38     1.24     3.32     3.52 | 0
+bc1-rgba-unorm  shared         32768 |             17.63    22.00    23.06    25.19 |      952      763      666 |           0.44     1.51     2.51     6.93 | 0
+bc1-rgba-unorm  shared        524288 |              8.96    13.63    16.05    19.18 |     1872     1230      875 |           0.80     2.42     3.94     4.49 | 0
+bc2-rgba-unorm  shared          4096 |             18.11    23.45    25.32    26.39 |      926      716      636 |           0.46     2.25     3.46     4.62 | 0
+bc2-rgba-unorm  shared         65536 |             15.46    24.29    29.68    33.04 |     1085      691      508 |           0.54     2.29     4.11     5.71 | 0
+bc2-rgba-unorm  shared       1048576 |             11.39    15.56    16.82    17.98 |     1472     1078      933 |           1.24     2.84     5.88     6.23 | 0
+bc3-rgba-unorm  shared          4096 |             23.50    32.94    35.25    79.64 |      714      509      211 |           0.44     2.07     3.12     4.31 | 0
+bc3-rgba-unorm  shared         65536 |             13.44    19.13    20.00    20.59 |     1248      877      815 |           0.54     2.61     3.74     5.43 | 0
+bc3-rgba-unorm  shared       1048576 |              9.73    13.15    16.65    17.52 |     1725     1275      957 |           1.36     4.01     6.40     9.56 | 0
+
+Readback 640x480 RGBA8 (1,228,800 B): machine-worker wall time from request to Atomics.wait return.
+series                                                        n  |   p50 ms   p95 ms   p99 ms   max ms | >4ms | bad frames
+render+readback back-to-back                                 1000 |     1.98     8.88    10.76    13.87 |  310 | 0
+render+readback paced 16ms                                    500 |     3.16     9.56    11.83    14.63 |  208 | 0
+copy-only readback back-to-back                               500 |     0.97     2.75     4.81     6.55 |   10 | 0
+render+readback back-to-back (postMessage wake)               500 |     2.13     8.76    11.15    33.33 |  165 | 0
+readback after 4MiB+BC3 upload, paced 16ms (informational)    250 |     5.07    11.19    13.20    14.27 |  158 | 0
+verifier rejects stale frame: true
+renderer errors: 0  page errors: 0
+
+[headed-metal] content/adapter checks: PASS
+[headed-metal] GATE upload >= 300 MB/s (slowest case, p95 batch time): 481 MB/s  PASS   [stricter, worst single batch: 211 MB/s FAIL]
+[headed-metal] GATE readback <= 4 ms (render+readback, p95, back-to-back and paced): 9.56 ms  FAIL   [stricter p99: 11.83 FAIL; max: 14.63 FAIL]
+
+load average at end: 48.24 43.07 25.59
+SPIKE D (primary config headless-metal): upload PASS, readback FAIL => FAIL
+
+[exited with code 0]

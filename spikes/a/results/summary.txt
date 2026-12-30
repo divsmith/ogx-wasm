@@ -1,0 +1,24 @@
+Spike A: interpreter speed (guest x86 instructions retired; REP = 1 instruction)
+
+== node v26.15.1
+verification vs Unicorn (regs, memory, exact count): PASS; instructions/run 48326200; REP iterations/run 5213167
+MIPS, 1 ms slices, no yield      : p50 123.1  p95 123.3  max 123.3  min 122.4
+MIPS, yielding via MessageChannel: p50 123.0  p95 123.3  max 123.3  min 118.8
+cold first run MIPS 119.7; slice budget 123000 instr = 0.999 ms; empty run_slice call 9.5 ns
+  yield MessageChannel       raw us: p50 0.7  p95 1.2  max 1.2  min 0.7 | overhead 0.5 us/slice
+  yield scheduler.postTask   not available
+  yield setImmediate         raw us: p50 11.6  p95 12.1  max 12.1  min 11.6 | overhead 11.9 us/slice
+  yield setTimeout(0)        raw us: p50 1143.2  p95 1166.5  max 1166.5  min 1127.3 | overhead 1971.2 us/slice
+gate >= 60 MIPS (median, both readings): PASS
+
+== Chrome/159.0.8154.113 (headless)
+verification vs Unicorn (regs, memory, exact count): PASS; instructions/run 48326200; REP iterations/run 5213167
+MIPS, 1 ms slices, no yield      : p50 123.6  p95 123.9  max 123.9  min 122.5
+MIPS, yielding via MessageChannel: p50 122.8  p95 123.2  max 123.2  min 122.4
+cold first run MIPS 120.8; slice budget 124000 instr = 1.003 ms; empty run_slice call 12.4 ns
+  yield MessageChannel       raw us: p50 1.6  p95 2.4  max 2.4  min 1.5 | overhead 0.3 us/slice
+  yield scheduler.postTask   raw us: p50 1.4  p95 1.6  max 1.6  min 1.3 | overhead 2.7 us/slice
+  yield setTimeout(0)        raw us: p50 4924.1  p95 4947.9  max 4947.9  min 4804.7 | overhead 6699.4 us/slice
+gate >= 60 MIPS (median, both readings): PASS
+
+SPIKE A OVERALL: PASS

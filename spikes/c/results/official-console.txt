@@ -1,0 +1,231 @@
+   1 generated 335 shaders
+   3 NV2A_UNIMPLEMENTED: Dot Mapping mode dotmap_hilo_hemisphere
+   3 NV2A_UNIMPLEMENTED: Dot Mapping mode dotmap_hilo_hemisphere_d3d
+   3 NV2A_UNIMPLEMENTED: Dot Mapping mode dotmap_hilo_hemisphere_gl
+   2 NV2A_UNIMPLEMENTED: PS_TEXTUREMODES_BRDF
+   1 NV2A_UNIMPLEMENTED: PS_TEXTUREMODES_DOT_RFLCT_SPEC_CONST
+    Finished `release` profile [optimized] target(s) in 0.05s
+    Finished `release` profile [optimized] target(s) in 0.03s
+console Failed to load resource: the server responded with a status of 404 (Not Found)
+{
+ "date": "2026-12-30T07:07:26.358Z",
+ "machine": "Apple M1 Pro, 8 cores, loadavg 2.7,3.8,12.6",
+ "chrome": "Chrome/159.0.8154.113",
+ "gpu": {
+  "vendor": "apple",
+  "architecture": "metal-3",
+  "description": "",
+  "wgslFeatures": [
+   "packed_4x8_integer_dot_product",
+   "subgroup_uniformity",
+   "immediate_address_space",
+   "fragment_depth",
+   "subgroup_id",
+   "linear_indexing",
+   "readonly_and_readwrite_storage_textures",
+   "swizzle_assignment",
+   "unrestricted_pointer_parameters",
+   "buffer_view",
+   "texture_and_sampler_let",
+   "texture_formats_tier1",
+   "pointer_composite_access",
+   "uniform_buffer_standard_layout"
+  ]
+ },
+ "gateMs": 50,
+ "warmIterations": 7,
+ "wasm": {
+  "glslang.wasm": {
+   "bytes": 1845518,
+   "gzip9": 554721
+  },
+  "glslang.mjs": {
+   "bytes": 12158,
+   "gzip9": 4206
+  },
+  "naga.wasm": {
+   "bytes": 778925,
+   "gzip9": 228414
+  }
+ },
+ "firstEverColdCall": {
+  "ok": true,
+  "wallMs": 194,
+  "initMs": 10.5,
+  "translateMs": 176.5,
+  "error": null
+ },
+ "corpus": {
+  "vert": 104,
+  "frag": 127,
+  "geom": 104
+ },
+ "sets": {
+  "raw": {
+   "vsAndPs": 231,
+   "translated": 0,
+   "chromeAccepted": 0,
+   "failures": {
+    "naga wgsl out: Unsupported builtin value: PointSize": 89,
+    "naga validate: With, spans: [(, \"naga::ir::GlobalVariable [N]\")] }": 1,
+    "naga validate: With, spans: [(, \"naga::ir::Expression [N]\")] }": 14,
+    "naga wgsl out: Unsupported relational function: IsInf": 21,
+    "naga spv parse: invalid id %N": 106
+   }
+  },
+  "rw_without_std140": {
+   "vsAndPs": 231,
+   "translated": 231,
+   "chromeAccepted": 231,
+   "failures": {}
+  },
+  "rw": {
+   "vsAndPs": 231,
+   "translated": 231,
+   "chromeAccepted": 231,
+   "failures": {}
+  }
+ },
+ "geometry": {
+  "total": 104,
+  "translated": 0,
+  "error": "naga spv parse: unsupported execution model %3"
+ },
+ "pipelines": {
+  "total": 243,
+  "ok": 243,
+  "failed": [],
+  "ms": {
+   "n": 243,
+   "p50": 92.6,
+   "p95": 241.9,
+   "max": 398.7
+  }
+ },
+ "timingMs": {
+  "warmAllIterations": {
+   "n": 1617,
+   "p50": 3.7,
+   "p95": 9.1,
+   "max": 23.3
+  },
+  "warmWorstPerSample": {
+   "n": 231,
+   "p50": 4,
+   "p95": 11.4,
+   "max": 23.3
+  },
+  "warmGlslang": {
+   "n": 1617,
+   "p50": 3.1,
+   "p95": 7.4,
+   "max": 20.1
+  },
+  "warmNaga": {
+   "n": 1617,
+   "p50": 0.5,
+   "p95": 1.6,
+   "max": 7.1
+  },
+  "createShaderModule": {
+   "n": 231,
+   "p50": 1.5,
+   "p95": 6.2,
+   "max": 15.4
+  },
+  "coldWallSpawnInitTranslate": {
+   "n": 231,
+   "p50": 86.7,
+   "p95": 110.7,
+   "max": 772.4
+  },
+  "coldModuleInit": {
+   "n": 231,
+   "p50": 6.2,
+   "p95": 9.1,
+   "max": 689.5
+  },
+  "coldFirstTranslate": {
+   "n": 231,
+   "p50": 76.6,
+   "p95": 93.2,
+   "max": 175.3
+  },
+  "prewarmedInit": {
+   "n": 231,
+   "p50": 78.2,
+   "p95": 84.3,
+   "max": 1157.8
+  },
+  "prewarmedFirstTranslate": {
+   "n": 231,
+   "p50": 4.1,
+   "p95": 9.2,
+   "max": 21.7
+  }
+ },
+ "slowest": [
+  {
+   "name": "vp_paired",
+   "maxMs": 23.3,
+   "glslBytes": 26076
+  },
+  {
+   "name": "vp_max_paired_geomprefix",
+   "maxMs": 22.3,
+   "glslBytes": 37482
+  },
+  {
+   "name": "vp_max_paired",
+   "maxMs": 21.4,
+   "glslBytes": 37156
+  },
+  {
+   "name": "ps_shadow_x8y24",
+   "maxMs": 15.9,
+   "glslBytes": 8756
+  },
+  {
+   "name": "ff_max",
+   "maxMs": 15.3,
+   "glslBytes": 28343
+  }
+ ],
+ "gates": {
+  "unmodifiedXemuText": "FAIL",
+  "rewrittenWarm": "PASS",
+  "rewrittenColdFirstCall": "FAIL",
+  "geometryShaders": "FAIL (known gap: no WebGPU geometry stage)",
+  "warmOverGate": [],
+  "coldOverGate": 231,
+  "coldTranslateOnlyOverGate": 231,
+  "prewarmedFirstTranslateOverGate": 0
+ },
+ "spirv16": {
+  "total": 231,
+  "ok": 104,
+  "errors": {
+   "naga spv parse: unsupported capability DemoteToHelperInvocation": 127
+  }
+ },
+ "uniformLayout": {
+  "rw_without_std140": {
+   "checked": 231,
+   "mismatched": 231
+  },
+  "rw": {
+   "checked": 231,
+   "mismatched": 0
+  }
+ }
+}
+
+Spike C gate (<= 50 ms per sample in a worker):
+  unmodifiedXemuText: FAIL
+  rewrittenWarm: PASS
+  rewrittenColdFirstCall: FAIL
+  geometryShaders: FAIL (known gap: no WebGPU geometry stage)
+  OVERALL (xemu's text as generated, plus geometry shaders): FAIL
+  warm (worst of runs, per sample): n=231 p50=4 p95=11.4 max=23.3 ms
+  cold first call (spawn+init+translate): n=231 p50=86.7 p95=110.7 max=772.4 ms
+  first call in pre-warmed worker (info): n=231 p50=4.1 p95=9.2 max=21.7 ms

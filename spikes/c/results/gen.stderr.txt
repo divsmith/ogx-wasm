@@ -1,0 +1,13 @@
+NV2A_UNIMPLEMENTED: PS_TEXTUREMODES_BRDF
+NV2A_UNIMPLEMENTED: PS_TEXTUREMODES_BRDF
+NV2A_UNIMPLEMENTED: PS_TEXTUREMODES_DOT_RFLCT_SPEC_CONST
+NV2A_UNIMPLEMENTED: Dot Mapping mode dotmap_hilo_hemisphere_d3d
+NV2A_UNIMPLEMENTED: Dot Mapping mode dotmap_hilo_hemisphere_d3d
+NV2A_UNIMPLEMENTED: Dot Mapping mode dotmap_hilo_hemisphere_d3d
+NV2A_UNIMPLEMENTED: Dot Mapping mode dotmap_hilo_hemisphere_gl
+NV2A_UNIMPLEMENTED: Dot Mapping mode dotmap_hilo_hemisphere_gl
+NV2A_UNIMPLEMENTED: Dot Mapping mode dotmap_hilo_hemisphere_gl
+NV2A_UNIMPLEMENTED: Dot Mapping mode dotmap_hilo_hemisphere
+NV2A_UNIMPLEMENTED: Dot Mapping mode dotmap_hilo_hemisphere
+NV2A_UNIMPLEMENTED: Dot Mapping mode dotmap_hilo_hemisphere
+generated 335 shaders

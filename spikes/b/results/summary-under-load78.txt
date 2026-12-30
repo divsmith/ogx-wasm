@@ -1,0 +1,157 @@
+Spike B: x86 -> WASM translation (gate: dispatcher-mode >= 250 MIPS AND every representative 4 KB-page module <= 50 ms)
+
+== node v26.15.1; 48326200 guest instructions per run
+MIPS dispatch verified=true | 1 ms slices: p50 45.9 p95 151.0 max 151.0 min 32.5 | +MessageChannel yield: p50 49.7 p95 117.9 max 117.9 min 34.4 | cold 40.9
+     modules 11, blocks 106, wasm 68263 B, helper calls/run {"h_load":1,"h_store":5,"h_step":965212,"h_cond":665502}
+MIPS tail     verified=true | 1 ms slices: p50 76.4 p95 272.9 max 272.9 min 56.2 | +MessageChannel yield: p50 101.7 p95 207.5 max 207.5 min 43.5 | cold 86.7
+     modules 11, blocks 106, wasm 72514 B, helper calls/run {"h_load":1,"h_store":5,"h_step":965212,"h_cond":665502}
+MIPS linked   verified=true | 1 ms slices: p50 369.4 p95 398.8 max 398.8 min 180.8 | +MessageChannel yield: p50 346.9 p95 410.3 max 410.3 min 201.5 | cold 269.5
+     modules 11, blocks 106, wasm 68993 B, helper calls/run {"h_load":1,"h_store":5,"h_step":965212,"h_cond":665502}
+Module pipeline (dispatch code), ms:
+  representative (n=100; blocks p50 291.5, wasm p50 189883 B)
+    translate_ms                   p50 10.66  p95 45.26  max 57.95
+    compile_ms                     p50 1.27  p95 6.30  max 18.45
+    compile_instantiate_insert_ms  p50 1.97  p95 10.28  max 19.08
+    first_call_all_ms              p50 8.00  p95 22.07  max 73.84
+    end_to_end_ms                  p50 25.20  p95 66.48  max 114.30
+    roundtrip_empty_ms             p50 0.38  p95 16.81  max 50.13
+    roundtrip_module_ms            p50 0.18  p95 14.94  max 31.02
+  worst_push (n=10; blocks p50 35, wasm p50 404313 B)
+    translate_ms                   p50 18.79  p95 33.98  max 33.98
+    compile_ms                     p50 1.48  p95 9.54  max 9.54
+    compile_instantiate_insert_ms  p50 1.62  p95 9.61  max 9.61
+    first_call_all_ms              p50 20.36  p95 71.27  max 71.27
+    end_to_end_ms                  p50 45.30  p95 116.98  max 116.98
+    roundtrip_empty_ms             p50 0.34  p95 33.80  max 33.80
+    roundtrip_module_ms            p50 0.21  p95 36.83  max 36.83
+  worst_adc-mem (n=10; blocks p50 19, wasm p50 435744 B)
+    translate_ms                   p50 12.46  p95 21.31  max 21.31
+    compile_ms                     p50 1.46  p95 26.12  max 26.12
+    compile_instantiate_insert_ms  p50 1.57  p95 26.21  max 26.21
+    first_call_all_ms              p50 13.91  p95 120.93  max 120.93
+    end_to_end_ms                  p50 30.87  p95 160.71  max 160.71
+    roundtrip_empty_ms             p50 0.28  p95 82.45  max 82.45
+    roundtrip_module_ms            p50 0.10  p95 4.03  max 4.03
+  worst_branch (n=10; blocks p50 2050, wasm p50 320132 B)
+    translate_ms                   p50 32.58  p95 96.62  max 96.62
+    compile_ms                     p50 1.68  p95 4.28  max 4.28
+    compile_instantiate_insert_ms  p50 5.35  p95 50.38  max 50.38
+    first_call_all_ms              p50 47.65  p95 237.11  max 237.11
+    end_to_end_ms                  p50 112.63  p95 288.84  max 288.84
+    roundtrip_empty_ms             p50 5.16  p95 31.20  max 31.20
+    roundtrip_module_ms            p50 0.84  p95 61.43  max 61.43
+Module pipeline (linked code), ms:
+  representative (n=100; blocks p50 291.5, wasm p50 190267.5 B)
+    translate_ms                   p50 12.25  p95 61.48  max 104.04
+    compile_ms                     p50 1.30  p95 15.74  max 31.85
+    compile_instantiate_insert_ms  p50 2.38  p95 16.38  max 32.51
+    first_call_all_ms              p50 8.34  p95 55.01  max 158.69
+    end_to_end_ms                  p50 30.30  p95 104.24  max 170.04
+    roundtrip_empty_ms             p50 0.48  p95 13.69  max 62.54
+    roundtrip_module_ms            p50 0.27  p95 9.84  max 56.99
+  worst_push (n=10; blocks p50 35, wasm p50 404310 B)
+    translate_ms                   p50 32.19  p95 173.93  max 173.93
+    compile_ms                     p50 2.27  p95 4.40  max 4.40
+    compile_instantiate_insert_ms  p50 2.41  p95 4.47  max 4.47
+    first_call_all_ms              p50 14.42  p95 54.44  max 54.44
+    end_to_end_ms                  p50 60.34  p95 195.01  max 195.01
+    roundtrip_empty_ms             p50 0.31  p95 7.48  max 7.48
+    roundtrip_module_ms            p50 0.20  p95 21.26  max 21.26
+  worst_adc-mem (n=10; blocks p50 19, wasm p50 435821 B)
+    translate_ms                   p50 33.76  p95 64.51  max 64.51
+    compile_ms                     p50 3.89  p95 15.69  max 15.69
+    compile_instantiate_insert_ms  p50 4.36  p95 16.81  max 16.81
+    first_call_all_ms              p50 24.17  p95 39.43  max 39.43
+    end_to_end_ms                  p50 69.40  p95 102.08  max 102.08
+    roundtrip_empty_ms             p50 5.09  p95 15.38  max 15.38
+    roundtrip_module_ms            p50 3.58  p95 12.13  max 12.13
+  worst_branch (n=10; blocks p50 2050, wasm p50 303670 B)
+    translate_ms                   p50 26.52  p95 105.81  max 105.81
+    compile_ms                     p50 1.65  p95 9.52  max 9.52
+    compile_instantiate_insert_ms  p50 6.79  p95 35.56  max 35.56
+    first_call_all_ms              p50 34.93  p95 190.55  max 190.55
+    end_to_end_ms                  p50 115.48  p95 227.30  max 227.30
+    roundtrip_empty_ms             p50 0.49  p95 34.88  max 34.88
+    roundtrip_module_ms            p50 0.40  p95 9.66  max 9.66
+gate MIPS (dispatcher, median, with yields) 45.9 >= 250: FAIL
+gate latency (representative, end-to-end max) 170.04 ms <= 50: FAIL
+info: pathological-page end-to-end max 288.84 ms (EXCEEDS 50 ms)
+
+== Chrome/159.0.8154.113 (headless); 48326200 guest instructions per run
+MIPS dispatch verified=true | 1 ms slices: p50 308.1 p95 331.3 max 331.3 min 205.9 | +MessageChannel yield: p50 313.2 p95 325.2 max 325.2 min 229.7 | cold 301.8
+     modules 11, blocks 106, wasm 68263 B, helper calls/run {"h_load":1,"h_store":5,"h_step":965212,"h_cond":665502}
+MIPS tail     verified=true | 1 ms slices: p50 339.5 p95 348.9 max 348.9 min 329.2 | +MessageChannel yield: p50 330.2 p95 346.9 max 346.9 min 314.6 | cold 257.3
+     modules 11, blocks 106, wasm 72514 B, helper calls/run {"h_load":1,"h_store":5,"h_step":965212,"h_cond":665502}
+MIPS linked   verified=true | 1 ms slices: p50 378.7 p95 409.5 max 409.5 min 304.4 | +MessageChannel yield: p50 381.8 p95 410.7 max 410.7 min 271.6 | cold 321.1
+     modules 11, blocks 106, wasm 68993 B, helper calls/run {"h_load":1,"h_store":5,"h_step":965212,"h_cond":665502}
+Module pipeline (dispatch code), ms:
+  representative (n=100; blocks p50 291.5, wasm p50 189883 B)
+    translate_ms                   p50 2.95  p95 5.53  max 14.94
+    compile_ms                     p50 0.67  p95 2.78  max 5.59
+    compile_instantiate_insert_ms  p50 0.97  p95 3.06  max 6.01
+    first_call_all_ms              p50 3.74  p95 5.71  max 6.75
+    end_to_end_ms                  p50 8.81  p95 13.86  max 20.00
+    roundtrip_empty_ms             p50 0.13  p95 1.16  max 7.02
+    roundtrip_module_ms            p50 0.07  p95 0.33  max 5.20
+  worst_push (n=10; blocks p50 35, wasm p50 404313 B)
+    translate_ms                   p50 5.57  p95 8.55  max 8.55
+    compile_ms                     p50 0.99  p95 3.36  max 3.36
+    compile_instantiate_insert_ms  p50 1.06  p95 3.42  max 3.42
+    first_call_all_ms              p50 7.01  p95 20.94  max 20.94
+    end_to_end_ms                  p50 14.64  p95 33.35  max 33.35
+    roundtrip_empty_ms             p50 0.28  p95 1.84  max 1.84
+    roundtrip_module_ms            p50 0.10  p95 4.44  max 4.44
+  worst_adc-mem (n=10; blocks p50 19, wasm p50 435744 B)
+    translate_ms                   p50 5.70  p95 9.63  max 9.63
+    compile_ms                     p50 1.09  p95 21.78  max 21.78
+    compile_instantiate_insert_ms  p50 1.15  p95 21.83  max 21.83
+    first_call_all_ms              p50 7.88  p95 10.00  max 10.00
+    end_to_end_ms                  p50 15.29  p95 36.77  max 36.77
+    roundtrip_empty_ms             p50 0.13  p95 0.24  max 0.24
+    roundtrip_module_ms            p50 0.07  p95 0.20  max 0.20
+  worst_branch (n=10; blocks p50 2050, wasm p50 320132 B)
+    translate_ms                   p50 4.74  p95 5.71  max 5.71
+    compile_ms                     p50 1.08  p95 1.87  max 1.87
+    compile_instantiate_insert_ms  p50 2.04  p95 2.72  max 2.72
+    first_call_all_ms              p50 10.99  p95 11.71  max 11.71
+    end_to_end_ms                  p50 18.42  p95 20.19  max 20.19
+    roundtrip_empty_ms             p50 0.11  p95 0.38  max 0.38
+    roundtrip_module_ms            p50 0.06  p95 1.40  max 1.40
+Module pipeline (linked code), ms:
+  representative (n=100; blocks p50 291.5, wasm p50 190267.5 B)
+    translate_ms                   p50 2.61  p95 3.89  max 15.31
+    compile_ms                     p50 0.49  p95 0.90  max 1.65
+    compile_instantiate_insert_ms  p50 0.77  p95 1.28  max 2.94
+    first_call_all_ms              p50 3.79  p95 4.57  max 5.95
+    end_to_end_ms                  p50 7.57  p95 10.19  max 22.11
+    roundtrip_empty_ms             p50 0.10  p95 0.17  max 0.34
+    roundtrip_module_ms            p50 0.05  p95 0.10  max 0.29
+  worst_push (n=10; blocks p50 35, wasm p50 404310 B)
+    translate_ms                   p50 4.59  p95 5.25  max 5.25
+    compile_ms                     p50 0.48  p95 1.24  max 1.24
+    compile_instantiate_insert_ms  p50 0.56  p95 1.33  max 1.33
+    first_call_all_ms              p50 6.74  p95 7.37  max 7.37
+    end_to_end_ms                  p50 12.13  p95 12.89  max 12.89
+    roundtrip_empty_ms             p50 0.10  p95 0.18  max 0.18
+    roundtrip_module_ms            p50 0.05  p95 0.07  max 0.07
+  worst_adc-mem (n=10; blocks p50 19, wasm p50 435821 B)
+    translate_ms                   p50 4.58  p95 6.27  max 6.27
+    compile_ms                     p50 0.53  p95 0.70  max 0.70
+    compile_instantiate_insert_ms  p50 0.59  p95 0.76  max 0.76
+    first_call_all_ms              p50 7.60  p95 8.53  max 8.53
+    end_to_end_ms                  p50 13.08  p95 14.17  max 14.17
+    roundtrip_empty_ms             p50 0.10  p95 0.17  max 0.17
+    roundtrip_module_ms            p50 0.06  p95 0.15  max 0.15
+  worst_branch (n=10; blocks p50 2050, wasm p50 303670 B)
+    translate_ms                   p50 4.89  p95 5.76  max 5.76
+    compile_ms                     p50 0.87  p95 1.36  max 1.36
+    compile_instantiate_insert_ms  p50 1.84  p95 2.43  max 2.43
+    first_call_all_ms              p50 11.19  p95 12.76  max 12.76
+    end_to_end_ms                  p50 18.89  p95 35.46  max 35.46
+    roundtrip_empty_ms             p50 0.09  p95 0.32  max 0.32
+    roundtrip_module_ms            p50 0.06  p95 1.56  max 1.56
+gate MIPS (dispatcher, median, with yields) 308.1 >= 250: PASS
+gate latency (representative, end-to-end max) 22.11 ms <= 50: PASS
+info: pathological-page end-to-end max 36.77 ms (also within 50 ms)
+
+SPIKE B OVERALL: FAIL

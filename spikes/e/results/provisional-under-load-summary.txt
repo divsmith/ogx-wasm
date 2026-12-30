@@ -1,0 +1,72 @@
+Chrome/159.0.8154.113; file 3572629504 bytes; 3 trials
+original file resident before run: 0.0%
+random-2M-cold         t1 resident   0.0%-> 13.5%  n=  256 p50=12.858 p95=58.264 p99=130.166 max=164.995 ms  104 MB/s  load=90.1
+random-2M-warm         t1 resident  13.5%-> 17.8%  n=  256 p50=8.760 p95=40.846 p99=72.390 max=132.915 ms  153 MB/s  load=89.7
+paced-2M-cold          t1 resident   0.0%->  5.3%  n=   64 p50=43.063 p95=146.158 p99=221.939 max=241.475 ms  36 MB/s  load=88.2
+seq-2M-cold            t1 resident   0.0%-> 15.1%  n= 1704 p50=9.505 p95=100.992 p99=169.758 max=338.920 ms  97 MB/s  load=72.6
+seq-2M-rerun           t1 resident  14.9%-> 22.9%  n= 1704 p50=7.935 p95=59.949 p99=124.405 max=870.745 ms  121 MB/s  load=78.6
+seq-64K-cold           t1 resident   0.0%-> 15.5%  n= 8192 p50=0.655 p95=4.944 p99=19.421 max=113.525 ms  41 MB/s  load=86.3
+strategies-2M-cold     t1 resident   0.0%-> 14.4%  n=  256 p50=9.877 p95=58.184 p99=80.401 max=127.160 ms  126 MB/s  load=88.5
+node-random-2M-cold    t1 resident   0.0%-> 14.0%  n=  256 p50=1.269 p95=12.159 p99=25.838 max=75.352 ms  615 MB/s  load=88.5
+node-random-2M-warm    t1 resident  14.0%-> 15.0%  n=  256 p50=0.530 p95=2.648 p99=5.951 max=12.291 ms  2505 MB/s  load=88.5
+node-seq-2M-cold       t1 resident   0.0%-> 50.0%  n= 1704 p50=0.489 p95=4.497 p99=12.106 max=111.701 ms  1509 MB/s  load=91.7
+node-seq-2M-warm       t1 resident  50.0%-> 92.8%  n= 1704 p50=0.307 p95=1.458 p99=3.446 max=70.027 ms  3529 MB/s  load=91.7
+random-2M-cold         t2 resident   0.0%-> 13.8%  n=  256 p50=13.132 p95=57.456 p99=100.120 max=130.995 ms  106 MB/s  load=93.2
+random-2M-warm         t2 resident  13.8%->  9.6%  n=  256 p50=10.783 p95=40.695 p99=55.279 max=145.500 ms  141 MB/s  load=90.3
+paced-2M-cold          t2 resident   0.0%->  5.7%  n=   64 p50=19.672 p95=93.000 p99=120.343 max=130.785 ms  79 MB/s  load=86.0
+seq-2M-cold            t2 resident   0.0%-> 72.0%  n= 1704 p50=4.035 p95=13.348 p99=38.293 max=150.905 ms  361 MB/s  load=81.3
+seq-2M-rerun           t2 resident  71.6%-> 72.5%  n= 1704 p50=3.173 p95=12.047 p99=33.532 max=69.555 ms  456 MB/s  load=85.9
+seq-64K-cold           t2 resident   0.0%-> 15.5%  n= 8192 p50=0.380 p95=1.482 p99=4.062 max=63.715 ms  109 MB/s  load=83.6
+strategies-2M-cold     t2 resident   0.0%-> 26.5%  n=  256 p50=4.660 p95=14.013 p99=28.059 max=49.850 ms  344 MB/s  load=81.1
+node-random-2M-cold    t2 resident   0.0%-> 15.0%  n=  256 p50=0.746 p95=0.959 p99=2.135 max=3.276 ms  2645 MB/s  load=81.1
+node-random-2M-warm    t2 resident  15.0%-> 15.0%  n=  256 p50=0.261 p95=0.429 p99=0.600 max=1.248 ms  7429 MB/s  load=81.1
+node-seq-2M-cold       t2 resident   0.0%-> 82.5%  n= 1704 p50=0.414 p95=1.515 p99=2.397 max=6.259 ms  3484 MB/s  load=81.1
+node-seq-2M-warm       t2 resident  82.3%->100.0%  n= 1704 p50=0.341 p95=1.541 p99=2.511 max=4.094 ms  4142 MB/s  load=78.1
+random-2M-cold         t3 resident   0.0%-> 30.4%  n=  256 p50=3.748 p95=6.639 p99=10.795 max=17.780 ms  496 MB/s  load=78.1
+random-2M-warm         t3 resident  30.4%-> 30.4%  n=  256 p50=2.327 p95=3.500 p99=4.310 max=4.770 ms  879 MB/s  load=78.1
+paced-2M-cold          t3 resident   0.0%->  7.6%  n=   64 p50=4.090 p95=13.967 p99=24.609 max=32.030 ms  367 MB/s  load=75.0
+seq-2M-cold            t3 resident   0.0%-> 61.7%  n= 1704 p50=2.745 p95=5.346 p99=8.959 max=38.805 ms  687 MB/s  load=73.2
+seq-2M-rerun           t3 resident  61.7%-> 63.6%  n= 1704 p50=3.277 p95=9.168 p99=18.701 max=101.700 ms  490 MB/s  load=72.4
+seq-64K-cold           t3 resident   0.0%-> 15.5%  n= 8192 p50=0.390 p95=1.442 p99=3.802 max=32.700 ms  111 MB/s  load=71.9
+strategies-2M-cold     t3 resident   0.0%-> 26.6%  n=  256 p50=3.833 p95=7.358 p99=16.239 max=23.045 ms  478 MB/s  load=73.2
+node-random-2M-cold    t3 resident   0.0%-> 15.0%  n=  256 p50=0.789 p95=1.504 p99=4.619 max=26.180 ms  1986 MB/s  load=73.2
+node-random-2M-warm    t3 resident  15.0%-> 15.0%  n=  256 p50=0.254 p95=0.474 p99=0.885 max=1.200 ms  7129 MB/s  load=73.2
+node-seq-2M-cold       t3 resident   0.0%-> 66.7%  n= 1704 p50=0.354 p95=1.477 p99=2.467 max=14.898 ms  3627 MB/s  load=73.2
+node-seq-2M-warm       t3 resident  66.6%-> 83.9%  n= 1704 p50=0.378 p95=2.069 p99=3.942 max=10.497 ms  3073 MB/s  load=73.2
+
+== Pooled over trials (browser; ms) ==
+random-2M-cold: request->SAB  n=768 p50=8.597 p95=46.706 p99=108.109 max=164.995 ms
+random-2M-cold:   slice read  n=768 p50=8.202 p95=46.066 p99=107.252 max=164.315 ms
+random-2M-cold:   SAB copy    n=768 p50=0.080 p95=0.333 p99=0.773 max=2.705 ms
+paced-2M-cold: request->SAB  n=192 p50=14.712 p95=115.961 p99=157.690 max=241.475 ms
+paced-2M-cold:   slice read  n=192 p50=14.415 p95=115.493 p99=157.281 max=239.855 ms
+paced-2M-cold:   SAB copy    n=192 p50=0.090 p95=0.393 p99=0.727 max=1.045 ms
+random-2M-warm: request->SAB  n=768 p50=6.550 p95=32.617 p99=60.748 max=145.500 ms
+random-2M-warm:   slice read  n=768 p50=6.285 p95=32.126 p99=60.437 max=145.055 ms
+random-2M-warm:   SAB copy    n=768 p50=0.075 p95=0.275 p99=0.732 max=2.945 ms
+
+== Read API comparison, cold random 2 MiB request->SAB (informational) ==
+arrayBuffer     n=192 p50=4.377 p95=31.384 p99=75.989 max=127.160 ms
+fileReaderSync  n=192 p50=4.972 p95=26.424 p99=51.258 max=85.415 ms
+parallel256K    n=192 p50=5.482 p95=29.711 p99=61.294 max=84.820 ms
+stream          n=192 p50=5.157 p95=29.994 p99=70.247 max=74.620 ms
+
+== Sequential throughput, worst / best trial (decimal MB/s) ==
+seq-2M-cold: 97 / 687
+seq-2M-rerun: 121 / 490
+seq-64K-cold: 41 / 111
+node-seq-2M-cold: 1509 / 3627
+node-seq-2M-warm: 3073 / 4142
+
+== Node reference random 2 MiB (ms) ==
+node-random-2M-cold: n=768 p50=0.804 p95=4.972 p99=16.967 max=75.352 ms
+node-random-2M-warm: n=768 p50=0.277 p95=1.040 p99=4.346 max=12.291 ms
+
+== Gates ==
+throughput >= 50 MB/s (worst cold trial): 97 MB/s  PASS
+2 MiB p95 <= 5 ms (worst cold trial, back-to-back): 58.264 ms  FAIL
+2 MiB p95 <= 5 ms (worst cold trial, 100 ms idle gaps): 146.158 ms  FAIL
+(informational) every cold 2 MiB read <= 5 ms, max: 241.475 ms  FAIL
+integrity: 84 reads checked against disk, 0 mismatches  PASS
+cold passes started <1% resident (max 0.00%)  PASS
+SPIKE E: FAIL

@@ -1,0 +1,402 @@
+{
+ "mode": "headed",
+ "loadavg": [
+  2.7470703125,
+  5.88134765625,
+  16.88232421875
+ ],
+ "browser": "Chrome/159.0.8154.113",
+ "platform": {
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+  "crossOriginIsolated": true,
+  "deviceMemory": 16,
+  "cores": 8,
+  "files": {
+   "showOpenFilePicker": "function",
+   "showSaveFilePicker": "function",
+   "showDirectoryPicker": "function",
+   "queryPermission": "function",
+   "requestPermission": "function",
+   "getAsFileSystemHandle": "function",
+   "handleInIndexedDB": {
+    "ok": true,
+    "value": true
+   }
+  },
+  "gamepad": {
+   "getGamepads": "function",
+   "connectedPads": 0,
+   "GamepadHapticActuator": "function",
+   "playEffect": "function",
+   "reset": "function",
+   "vibrationActuatorOnGamepad": true,
+   "hapticActuatorsOnGamepad": false,
+   "gamepadConnectedEvent": true
+  },
+  "sharedViews": {
+   "new Blob([view])": "TypeError: Failed to construct 'Blob': The provided ArrayBufferView value must not be shared.",
+   "TextDecoder.decode": "TypeError: Failed to execute 'decode' on 'TextDecoder': The provided ArrayBufferView value must not be shared.",
+   "new ImageData(view)": "TypeError: Failed to construct 'ImageData': The provided Uint8ClampedArray value must not be shared.",
+   "WebAssembly.compile": "accepted",
+   "crypto.getRandomValues": "TypeError: Failed to execute 'getRandomValues' on 'Crypto': The provided ArrayBufferView value must not be shared.",
+   "crypto.subtle.digest": "TypeError: Failed to execute 'digest' on 'SubtleCrypto': The provided ArrayBufferView value must not be shared.",
+   "AudioBuffer.copyToChannel": "TypeError: Failed to execute 'copyToChannel' on 'AudioBuffer': The provided Float32Array value must not be shared.",
+   "IndexedDB-style structuredClone(view)": "accepted"
+  },
+  "audio": [
+   {
+    "ok": true,
+    "value": {
+     "latencyHint": "interactive",
+     "state": "running",
+     "sampleRate": 48000,
+     "baseLatencyMs": 5.333333333333333,
+     "outputLatencyMs": 16,
+     "renderQuantumSize": 128,
+     "outputTimestamp": {
+      "contextTime": 1.3899346666666668,
+      "performanceTime": 1737.3999999761581
+     },
+     "ring": {
+      "quantum": 128,
+      "callbackGapMs": {
+       "n": 1024,
+       "p50": 5.330000042915344,
+       "p95": 5.424999952316284,
+       "p99": 5.610000014305115,
+       "max": 47.37999999523163
+      },
+      "fills": [
+       {
+        "targetFrames": 128,
+        "targetMs": 2.6666666666666665,
+        "underruns": 736,
+        "callbacks": 1876
+       },
+       {
+        "targetFrames": 256,
+        "targetMs": 5.333333333333333,
+        "underruns": 0,
+        "callbacks": 1876
+       },
+       {
+        "targetFrames": 512,
+        "targetMs": 10.666666666666666,
+        "underruns": 0,
+        "callbacks": 1874
+       },
+       {
+        "targetFrames": 1024,
+        "targetMs": 21.333333333333332,
+        "underruns": 0,
+        "callbacks": 1874
+       },
+       {
+        "targetFrames": 2048,
+        "targetMs": 42.666666666666664,
+        "underruns": 0,
+        "callbacks": 1876
+       },
+       {
+        "targetFrames": 4096,
+        "targetMs": 85.33333333333333,
+        "underruns": 0,
+        "callbacks": 1873
+       }
+      ]
+     },
+     "outputLatencyAfterMs": 16
+    }
+   },
+   {
+    "ok": true,
+    "value": {
+     "latencyHint": "balanced",
+     "state": "running",
+     "sampleRate": 48000,
+     "baseLatencyMs": 10,
+     "outputLatencyMs": 24,
+     "renderQuantumSize": 128,
+     "outputTimestamp": {
+      "contextTime": 1.418066,
+      "performanceTime": 39459.4699999094
+     }
+    }
+   },
+   {
+    "ok": true,
+    "value": {
+     "latencyHint": "playback",
+     "state": "running",
+     "sampleRate": 48000,
+     "baseLatencyMs": 21.333333333333332,
+     "outputLatencyMs": 40,
+     "renderQuantumSize": 128,
+     "outputTimestamp": {
+      "contextTime": 1.4080576666666667,
+      "performanceTime": 40958.549999952316
+     }
+    }
+   },
+   {
+    "ok": true,
+    "value": {
+     "latencyHint": 0,
+     "state": "running",
+     "sampleRate": 48000,
+     "baseLatencyMs": 2.6666666666666665,
+     "outputLatencyMs": 8,
+     "renderQuantumSize": 128,
+     "outputTimestamp": {
+      "contextTime": 1.4433016666666667,
+      "performanceTime": 42500.049999952316
+     }
+    }
+   }
+  ]
+ },
+ "persist": {
+  "persistResult": false,
+  "persisted": false
+ },
+ "opfs": {
+  "estimateStart": {
+   "quota": 10737420138,
+   "usage": 1898,
+   "usageDetails": {
+    "fileSystem": 156,
+    "indexedDB": 1742
+   }
+  },
+  "persisted": false,
+  "sparseTruncate": {
+   "ok": true,
+   "value": {
+    "truncateMs": 0.125,
+    "tailWriteMs": 0.8799999952316284,
+    "size": 8589934592,
+    "holeReadsZero": true,
+    "estimate": {
+     "quota": 19327354900,
+     "usage": 8589936660,
+     "usageDetails": {
+      "fileSystem": 8589934918,
+      "indexedDB": 1742
+     }
+    }
+   }
+  },
+  "sabViews": {
+   "ok": true,
+   "value": {
+    "write": {
+     "ok": true,
+     "value": 4096
+    },
+    "read": {
+     "ok": true,
+     "value": 4096
+    },
+    "roundTrip": true
+   }
+  },
+  "chunked": [
+   {
+    "chunk": 65536,
+    "bytes": 1073741824,
+    "seqAllocWriteMBs": 3362.48339916606,
+    "flushAfterWriteMs": 13.034999966621399,
+    "seqReadMBs": 14486.53297262443,
+    "verifyErrors": 0,
+    "rand4096": {
+     "readMs": {
+      "n": 4000,
+      "p50": 0,
+      "p95": 0.004999995231628418,
+      "p99": 0.009999990463256836,
+      "max": 0.04499995708465576
+     },
+     "writeMs": {
+      "n": 4000,
+      "p50": 0.004999995231628418,
+      "p95": 0.009999990463256836,
+      "p99": 0.015000104904174805,
+      "max": 0.11500000953674316
+     },
+     "flushMs": {
+      "n": 100,
+      "p50": 1.7000000476837158,
+      "p95": 1.834999918937683,
+      "p99": 2.700000047683716,
+      "max": 14.449999928474426
+     }
+    },
+    "rand65536": {
+     "readMs": {
+      "n": 4000,
+      "p50": 0.004999995231628418,
+      "p95": 0.009999990463256836,
+      "p99": 0.014999985694885254,
+      "max": 0.059999942779541016
+     },
+     "writeMs": {
+      "n": 4000,
+      "p50": 0.004999995231628418,
+      "p95": 0.014999985694885254,
+      "p99": 0.019999980926513672,
+      "max": 0.04500007629394531
+     },
+     "flushMs": {
+      "n": 100,
+      "p50": 2.0950000286102295,
+      "p95": 2.2899999618530273,
+      "p99": 2.340000033378601,
+      "max": 2.434999942779541
+     }
+    }
+   },
+   {
+    "chunk": 1048576,
+    "bytes": 1073741824,
+    "seqAllocWriteMBs": 6148.13950652619,
+    "flushAfterWriteMs": 13.134999990463257,
+    "seqReadMBs": 16172.028351240318,
+    "verifyErrors": 0,
+    "rand4096": {
+     "readMs": {
+      "n": 4000,
+      "p50": 0,
+      "p95": 0.004999995231628418,
+      "p99": 0.009999990463256836,
+      "max": 0.0549999475479126
+     },
+     "writeMs": {
+      "n": 4000,
+      "p50": 0.004999995231628418,
+      "p95": 0.009999990463256836,
+      "p99": 0.019999980926513672,
+      "max": 0.07500004768371582
+     },
+     "flushMs": {
+      "n": 100,
+      "p50": 1.8050000667572021,
+      "p95": 2.0299999713897705,
+      "p99": 2.3550000190734863,
+      "max": 13.444999933242798
+     }
+    },
+    "rand65536": {
+     "readMs": {
+      "n": 4000,
+      "p50": 0.004999995231628418,
+      "p95": 0.009999990463256836,
+      "p99": 0.014999985694885254,
+      "max": 0.03000009059906006
+     },
+     "writeMs": {
+      "n": 4000,
+      "p50": 0.004999995231628418,
+      "p95": 0.014999985694885254,
+      "p99": 0.019999980926513672,
+      "max": 0.05500006675720215
+     },
+     "flushMs": {
+      "n": 100,
+      "p50": 2.149999976158142,
+      "p95": 2.3399999141693115,
+      "p99": 2.3700000047683716,
+      "max": 2.4299999475479126
+     }
+    }
+   }
+  ],
+  "fileperChunk": {
+   "createWrite1MiBMs": {
+    "n": 256,
+    "p50": 0.6799999475479126,
+    "p95": 0.7549999952316284,
+    "p99": 0.9149999618530273,
+    "max": 1.399999976158142
+   },
+   "openReadCloseMs": {
+    "n": 256,
+    "p50": 0.4649999141693115,
+    "p95": 0.5749999284744263,
+    "p99": 0.6200000047683716,
+    "max": 0.6549999713897705
+   }
+  },
+  "qcow2": [
+   {
+    "layout": "extents",
+    "fileBytes": 1075052544,
+    "allocatedBytes": 1073741824,
+    "runs": [
+     {
+      "reader": "syncAccessHandle",
+      "ms": 656.1549999713898,
+      "dataMBs": 1636.4149081342337,
+      "clusters": 16384,
+      "destChunks": 1024,
+      "destBytes": 1073741824,
+      "verifyErrors": 0
+     },
+     {
+      "reader": "File.slice",
+      "ms": 958.2949999570847,
+      "dataMBs": 1120.4710700234118,
+      "clusters": 16384,
+      "destChunks": 1024,
+      "destBytes": 1073741824,
+      "verifyErrors": 0
+     }
+    ]
+   },
+   {
+    "layout": "spread",
+    "fileBytes": 1075052544,
+    "allocatedBytes": 1073741824,
+    "runs": [
+     {
+      "reader": "syncAccessHandle",
+      "ms": 3862.2849999666214,
+      "dataMBs": 278.0068855636701,
+      "clusters": 16384,
+      "destChunks": 8192,
+      "destBytes": 8589475840,
+      "verifyErrors": 0
+     },
+     {
+      "reader": "File.slice",
+      "ms": 4326.129999995232,
+      "dataMBs": 248.19915813930314,
+      "clusters": 16384,
+      "destChunks": 8192,
+      "destBytes": 8589475840,
+      "verifyErrors": 0
+     }
+    ]
+   }
+  ],
+  "estimateEnd": {
+   "quota": 10804529168,
+   "usage": 67110928,
+   "usageDetails": {
+    "fileSystem": 67109186,
+    "indexedDB": 1742
+   }
+  }
+ },
+ "markerAfterRestart": {
+  "ok": true,
+  "value": {
+   "size": 67108864,
+   "estimate": {
+    "quota": 10737418240,
+    "usage": 0,
+    "usageDetails": {}
+   }
+  }
+ },
+ "profileDiskKiB": 82860
+}
