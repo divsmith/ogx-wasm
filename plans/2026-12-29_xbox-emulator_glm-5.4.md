@@ -1,6 +1,6 @@
 # Plan — xbox-emu: the original Xbox in the browser
 
-**Status:** draft for review · 2026-12-29 · glm-5.4 · nothing implemented yet.
+**Status:** rev 3 (post-review, open questions resolved) for implementation · 2026-12-29 · glm-5.4 · nothing implemented yet.
 **Companion facts:** `plans/research/2026-12-29_verified-facts.md` (disc, xemu tree,
 browser platform — all checked today against primary sources).
 
@@ -14,9 +14,17 @@ browser platform — all checked today against primary sources).
 | License | **GPL-2.0**; port device models from xemu/QEMU rather than rewriting from specs. |
 | Core language | **Rust → WebAssembly** for the CPU, devices, NV2A and APU; **TypeScript** for everything browser-side. |
 | Browsers | **Chrome/Edge first**; Safari and Firefox afterwards. (WebGPU is Baseline in 2026, so the later gap is small.) |
-| No disc inserted | Boot the **real dashboard** if the HDD image contains `xboxdash.xbe`; otherwise a built-in web launcher styled like the Xbox dashboard. |
-| Test corpus | Forza Motorsport xiso, your other ISOs, and **nxdk** open-source demo XBEs. |
-| Reference tools | Install **xemu** (Homebrew cask) and **Unicorn** (pip) as test oracles. |
+| No disc inserted | If the HDD image contains `xboxdash.xbe`, the **real kernel boots it** (the prebuilt xemu HDD contains xemu's open-source dashboard; a Microsoft dashboard is optional and needs a user dump). Otherwise the **host shell launcher** is shown; choosing a disc resets the machine with that disc as boot media, and the real kernel boots the disc. See §4.7. |
+| Test corpus | Forza Motorsport xiso + **nxdk** open-source demo XBEs (explicit list and pass criteria in `test/nxdk.md`). Additional retail XISOs can be added as supplied; none are required for phase gates. |
+| Reference tools | Install **xemu** (Homebrew cask) and **Unicorn** (pip) as test oracles; also **build xemu from source** at a pinned commit for the renderer-command stream patch. |
+| Assets on hand | The workspace already has `Xbox-Emulator-Files/mcpx/mcpx_1.0.bin` (512 B), `bios/Complex_4627.bin` (1 MiB) and `hdd/xbox_hdd.qcow2` (8 GiB virtual qcow2); all gitignored. Validate them with xemu before depending on them. |
+| Shader bridge | Spike **glslang(WASM) → SPIR-V → naga(WASM) → WGSL** on real xemu shader output; direct WGSL port of xemu's generators is the fallback if the spike misses its gate. |
+| Diagnostics | Minimal inspector (serial log, MMIO trace, unhandled-register report, register/memory view, crash dump) is **Phase 1**. Full inspector is Phase 5. |
+| Save states | Deferred to **post-v1** (not a v1 gate), but serializability/quiescing requirements (§4.9) constrain designs from Phase 1 onward so they remain cheap to add. |
+| Dashboard | Supplied `xbox_hdd.qcow2` (xemu's open-source dashboard) is the dashboard test image; a Microsoft dashboard dump is optional and not required for v1. |
+| Performance | Correct-but-slower is accepted as a Phase 3 outcome with a logged measured fraction and optimization plan; full speed (≥30 fps on the reference machine) remains the v1 target and is re-checked at each later gate. |
+| Hosting | COOP/COEP-ready **dev server and static-host config from Phase 0**, not only local dev. |
+| Naming | Keep `xbox-emu` as repo and product name. |
 
 ## 1. Goal
 
@@ -35,7 +43,9 @@ gamepad — as closely as a console port allows. The first test title is Forza M
   combiners, texture shaders, all surface/texture formats it supports).
 - Audio through the real APU model; gamepad + keyboard with rumble; memory units.
 - Persistent HDD (FATX saves), EEPROM settings (region, video modes, language, AV pack).
-- Save states, screenshots, input remapping, a debugger/inspector, and a compatibility list.
+- Screenshots, input remapping, a debugger/inspector, and a compatibility list.
+
+**Post-v1:** save states (§4.9), video recording, single-worker Safari/Firefox fallback.
 
 **Out of scope for v1:** Xbox Live / Insignia networking, System-Link over the internet,
 DVD-movie playback kit, the Chihiro arcade variant, a WebGL2 fallback, and any BIOS-less
@@ -78,7 +88,7 @@ DVD-movie playback kit, the Chihiro arcade variant, a WebGL2 fallback, and any B
 ┌──────────────▼─────────────┐
 │ AudioWorklet (48 kHz)      │
 └────────────────────────────┘
-Shared WebAssembly.Memory: [guest RAM 64 MB][page-attr table][rings][state blocks]
+Shared WebAssembly.Memory: [guest RAM 64 MB][page-attr/TLB data][code-page versions][rings][state blocks]
 ```
 
 **Threads.** The *machine worker* runs the CPU and all devices in one WASM instance
@@ -86,64 +96,92 @@ Shared WebAssembly.Memory: [guest RAM 64 MB][page-attr table][rings][state block
 device and the canvas (an `OffscreenCanvas` transferred from the main thread) and consumes
 render commands from a ring in shared memory — the same seam xemu uses between `pgraph.c`
 and its renderer. *Compile workers* turn hot x86 blocks into WASM modules and GLSL into
-WGSL off the hot path. *AudioWorklet* consumes PCM. Cross-origin isolation (COOP/COEP
-headers) is required; a single-worker fallback is Phase 5.
+WGSL off the hot path. `WebAssembly.Module` is structured-cloneable, so a compile worker
+posts a `Module` to the machine worker, which instantiates it against shared memory and
+inserts its exports into the machine worker's **own (worker-local)** `WebAssembly.Table`.
+Tables and instances cannot be shared across workers; only the `SharedArrayBuffer`-backed
+memory and rings are shared. *AudioWorklet* consumes PCM. Cross-origin isolation
+(COOP/COEP) is required; a single-worker fallback is Phase 5.
 
-**Timing.** A virtual clock driven by host time paces PIT/TSC/vblank/audio. The CPU runs
-in ≈1 ms slices, then services device events (disc completions, USB frames, timers,
-flips). If the guest cannot keep up, time dilates (slow motion, correct behaviour) rather
-than skipping work. Audio is never sped up.
+**Timing and host scheduling.** The machine worker calls the WASM export
+`run_slice(budget_ns)` for ≈1 ms slices and returns to the JS event loop between slices.
+Host work (I/O completions, renderer signals, input) is serviced there and delivered to the
+guest on the next slice. Yielding uses `MessageChannel` / `scheduler.postTask` rather than
+clamped timers; per-slice return/yield overhead is measured in Spikes A/B. A virtual clock
+driven by host time paces PIT/TSC/vblank/audio. If the guest cannot keep up, time dilates
+(slow motion, correct behaviour) rather than skipping work. Audio is never sped up; when
+virtual time falls behind host audio, the ring underruns and the worklet outputs silence or
+holds the last frame until resync (§4.4).
 
 **I/O is asynchronous on the host, synchronous to the guest.** Disc/HDD requests return
 "pending" to the guest and complete later with an IRQ — real drives have latency anyway.
-GPU readbacks (games that read the framebuffer) block the machine worker with
-`Atomics.wait` until the renderer fills a readback buffer; the main thread never blocks.
-JSPI (Baseline since Sep 2026) is an option if a device ever needs a true blocking read.
+Host I/O happens in JS/main or worker async tasks and completions enter the machine worker
+as events (`io_complete`), never by blocking the WASM call. HDD/MU files in OPFS can use
+synchronous access handles inside workers where available; user-picked disc files use
+async `File.slice()` reads. GPU readbacks (games that read the framebuffer) block the
+machine worker with `Atomics.wait` until the renderer fills a readback buffer; the renderer
+must never wait on the machine worker while servicing that readback. Flip/present
+completion from the renderer is a timing input to the virtual vblank, so slow GPU work
+dilates virtual time rather than desynchronising PIT/TSC/vblank. The main thread never
+blocks. JSPI (Baseline since Sep 2026) is an option if a device ever needs a true blocking
+read.
 
 **Shared memory layout** (offsets generated by one header shared with TypeScript):
 guest physical RAM at offset 0 so translated code can `i32.load` directly; a per-4 KB page
-attribute table (RAM-identity / needs-translation / MMIO) selects fast vs slow path; then
-the GPU command ring, PCM ring, input/state blocks, and the JIT dispatch table state.
+attribute table (RAM / MMIO / device) and software-TLB data selecting fast vs slow paths;
+per-physical-page code version counters for SMC; then the GPU command ring, PCM ring,
+input/state blocks, and renderer/audio completion state. The JIT dispatch table lives in
+the machine worker, not in shared memory.
 
 ## 4. Components
 
 ### 4.1 CPU core (`crates/x86`) — new
 
-- **Coverage:** full i386 protected mode plus Pentium III Coppermine extensions — x87, MMX,
-  **SSE1 only (no SSE2)**, CMOV/FCMOV, CMPXCHG8B, CPUID (what xemu's `pentium3` reports),
-  the MSRs the kernel touches, RDTSC at a constant 733 MHz tied to the virtual clock,
-  IN/OUT, CLI/STI/HLT, INT/IRET, SYSENTER/SYSEXIT, LOCK atomics (plain RMW on a single
-  CPU). Paging with 4 KB and 4 MB pages; segmentation with a "flat segments" fast path
-  (all translated blocks are flushed if the kernel ever loads a non-flat segment).
+- **Coverage:** starts from CPU reset in **16-bit real mode** at the flash reset vector
+  (`CS.base = 0xFFFF0000`, `EIP = 0xFFF0`), including real-mode and unreal/big-real-mode
+  segment tricks 1BL/2BL use before switching to **protected mode**; segment bases/limits;
+  GDT/LDT/IDT, ring transitions/TSS, paging with 4 KB and 4 MB pages; full i386 plus
+  Pentium III Coppermine extensions — x87, MMX, **SSE1 only (no SSE2)**, CMOV/FCMOV,
+  CMPXCHG8B, CPUID (what xemu's `pentium3` reports), the MSRs the kernel touches, RDTSC at
+  a constant 733 MHz tied to the virtual clock, IN/OUT, CLI/STI/HLT, INT/IRET,
+  SYSENTER/SYSEXIT, LOCK atomics (plain RMW on a single CPU).
+- **Exceptions must be precise:** #DE, #UD, #GP, #PF, #DB, #NM, faults vs traps, correct
+  error codes, state restored to the faulting instruction. Interrupts are sampled at block
+  boundaries; STI shadowing and the kernel's `hlt` idle loop are honoured. Lazy flags are
+  materialised before any faulting or helper-call exit as well as block exits.
 - **Two engines, one decoder and one semantics layer:**
   1. *Interpreter* (tier 0) — the correctness reference and bootstrap path. Rust `match`
      dispatch compiles to a WASM `br_table`.
-  2. *JIT-to-WASM translator* (tier 1) — hot basic blocks become WASM functions in a
-     shared `WebAssembly.Table`; each returns the next block id and a small dispatcher loop
-     does `call_indirect` (tail calls are evaluated in the Phase 0 spike as an
-     optimisation). x86 registers are WASM locals; flags are computed lazily with
-     flag-liveness inside a block and materialised at block exits; SSE maps to WASM SIMD;
-     the x87 stack is an array of `f64` (80-bit exact mode optional, mirroring xemu's
-     `hard_fpu` setting). Interrupts are checked at block boundaries; STI shadowing and
-     the kernel's `hlt` idle loop are honoured. Self-modifying code: each block checks its
-     page's version counter on entry; stores and IDE-DMA into code pages bump the counter
-     (a bitmap marks pages that contain code, so the cost is one branch per store).
-     One WASM module per 4 KB guest page keeps compiles small (compiled in a worker,
-     streamed). Translated bytes may be cached in OPFS per title (optional).
-- **MMIO:** pages that are not RAM-identity go through a slow path that calls the bus;
-  the Xbox maps RAM identity and the kernel at `0x80000000+` via a handful of large pages,
-  so the software TLB is tiny.
-- **Correctness first:** differential testing against Unicorn (§7) before any speed work.
+  2. *JIT-to-WASM translator* (tier 1) — hot basic blocks become WASM functions placed in
+     the machine worker's `WebAssembly.Table`; each block has a fixed ABI: GPRs/EIP/flags
+     (and x86 state pointer) in via parameters/shared scratch, updated state plus next
+     block id out (multi-value or state block). Rare/privileged instructions and fault
+     paths call interpreter helper functions through a fixed helper table. Each block
+     prologue checks interrupt-pending, the software TLB entry, and the code-page version
+     counter. SSE maps to WASM SIMD; the x87 stack is an array of `f64` (80-bit exact mode
+     optional, mirroring xemu's `hard_fpu` setting). Tail calls are evaluated in Spike B as
+     an optimisation.
+- **Self-modifying code and translation caching:** each physical page has a version
+  counter; CPU stores **and every device/DMA writer** (IDE, OHCI, APU/DSP DMA, any other
+  bus master) into a code page bump it. Blocks check on entry and on cross-page jumps;
+  translations are keyed by physical page + version, and TLB is flushed on CR3/page-table
+  writes. Translated bytes may be cached in OPFS per title keyed by content hash (optional).
+- **Memory path:** translated code accesses guest memory via a software TLB mapping guest
+  linear page → physical page/host offset + permissions, populated on miss; non-RAM pages
+  (MMIO) go through the slow path that calls the bus. The Xbox maps RAM and the kernel at
+  `0x80000000+` via a handful of large pages, so the TLB is tiny.
+- **Correctness first:** differential testing against Unicorn (§7) before any speed work;
+  real-mode and exception-precision tests come before kernel bring-up.
 
 ### 4.2 Machine and devices (`crates/xbox`) — ported from xemu
 
 | Device | xemu source | Notes / port order |
 |---|---|---|
-| Machine, RAM, flash, PCI config | `hw/xbox/xbox.c` (534), `xbox_pci.c` (591) | First: memory map, ROM loading, CPU type |
-| Interrupts & timers | QEMU i8259 ×2, i8254 PIT (`xbox.c:272,285`) | IRQ routing copied verbatim |
-| NV2A | `hw/xbox/nv2a/*` + `pgraph/*` | see §4.3; `null` renderer first (Phase 1) |
-| IDE: DVD (ATAPI) + HDD (ATA) | QEMU `hw/ide/{core,atapi,dma}.c` | Async host I/O; XISO/XGD mapping in Rust |
-| USB OHCI + XID gamepad + MU | QEMU `hcd-ohci.c`, `xid.c`, `xid-gamepad.c` | 4 ports; interrupt URBs at 4 ms SOF cadence |
+| Machine, RAM, flash, PCI config | `hw/xbox/xbox.c` (534), `xbox_pci.c` (591) | First: memory map, ROM loading, CPU type/reset state |
+| Interrupts & timers | QEMU i8259 ×2, i8254 PIT (`xbox.c:272,285`) | IRQ routing copied verbatim; exact map recorded in Phase 0 inventory |
+| NV2A | `hw/xbox/nv2a/*` + `pgraph/*` | see §4.3; `null` renderer first (Phase 1); include register files needed by kernel/boot (PFIFO, PGRAPH, PFB/PRAMIN, PTIMER, PCRTC, PBUS/PVIDEO as inventory shows) |
+| IDE: DVD (ATAPI) + HDD (ATA) | QEMU `hw/ide/{core,atapi,dma}.c` | Async host I/O; XISO/XGD mapping in Rust; HDD backing supports imported qcow2 or raw chunk store (§4.6) |
+| USB OHCI + XID gamepad + MU | QEMU `hcd-ohci.c`, `dev-hub.c`, `dev-storage.c`, `xid.c`, `xid-gamepad.c` | 4 ports; controller internal USB hub; interrupt URBs at 4 ms SOF cadence; XMU is `usb-storage` behind the hub, unpartitioned FATX with 4096-byte sectors |
 | SMBus: SMC, EEPROM, temp, encoders, clock | `amd_smbus.c`, `smbus_*.c`, `eeprom_generation.c` | EEPROM generation gives settings/AV pack |
 | Super-I/O (serial) | `lpc47m157.c` (316) | Kernel `DbgPrint`/nxdk debug output → inspector |
 | ACPI / power | `acpi_xbox.c` | Power button = reset/power UI |
@@ -165,8 +203,8 @@ the GPU command ring, PCM ring, input/state blocks, and the JIT dispatch table s
   SPIR-V with **glslang** compiled to WASM (xemu already vendors it for Vulkan), then
   SPIR-V → WGSL with **naga** (pure Rust) in a compile worker, cached in IndexedDB per
   title. This keeps our shaders byte-for-byte xemu's logic instead of re-deriving 1,800
-  lines of register-combiner GLSL in a new syntax. Fallback if the Phase 0 spike fails:
-  port the emitters to WGSL directly (more work, same fidelity).
+  lines of register-combiner GLSL in a new syntax. Fallback if Spike C fails: port the
+  emitters to WGSL directly (more work, same fidelity).
 - **Backend (TypeScript, renderer worker):** modelled on xemu's `pgraph/vk/` backend
   (`renderer.c`, `draw.c` 2,197, `surface.c` 1,776, `texture.c` 1,587,
   `surface-compute.c` 605, `display.c` 1,095): render-pass and pipeline management with
@@ -191,132 +229,203 @@ engine (`gp_ep.c`) running the kernel-loaded microcode on the DSP interpreter
 (`dsp/interp/dsp_cpu.c`; xemu's host-side DSP JIT is optional and later), and the AC97
 codec interface (`aci.c`) with its buffer descriptors. Mixed stereo PCM goes to a shared
 ring consumed by an AudioWorklet at 48 kHz. Autoplay policy: audio starts on the first
-user gesture (the power-on click).
+user gesture (the power-on click). On guest time dilation/underrun the worklet emits
+silence or holds the previous sample until the ring refills (no pitch shift, no speed-up);
+resync is recorded for the performance overlay.
 
 ### 4.5 Input
 
 XID gamepad over the emulated OHCI controller, fed by the Gamepad API (standard mapping)
 and a keyboard map; four ports; rumble through `GamepadHapticActuator` where the browser
-supports it (Chrome does). Memory units appear as USB mass storage backed by FATX images.
+supports it (Chrome does). Memory units are `usb-storage` devices on each controller's
+internal USB hub, backed by unpartitioned FATX images with 4096-byte sectors.
 
 ### 4.6 Storage and files
 
 | Data | Where it lives | Notes |
 |---|---|---|
 | Disc images | User's files via File System Access API (handles persisted in IndexedDB; `<input type=file>` fallback) | Never loaded whole; `File.slice()` random reads with an LBA read-ahead cache. XISO vs raw XGD detected by the volume-descriptor scan already proven in `forza-explorer/extractor/fm1/xdvdfs.py` (re-implemented in Rust). |
-| ROMs (boot ROM + BIOS) | Picked by the user, copied into OPFS | Validated by size (512 B; 256 KB–1 MB) and against the xemu docs; never committed. |
-| HDD | OPFS chunked sparse image (8 GB default; FATX-formatted on first boot by a Rust port of xemu's formatter) | Import a real dump for the dashboard; export/import saves. |
-| Memory units | OPFS | FATX formatted. |
+| ROMs (boot ROM + BIOS) | Picked by the user (the workspace already has `Xbox-Emulator-Files/mcpx/mcpx_1.0.bin` 512 B and `bios/Complex_4627.bin` 1 MiB), copied into OPFS | Validate with xemu; gitignored; never committed. |
+| HDD | OPFS chunked sparse raw image (8 GB default; unwritten chunks read as zero) | Import existing `Xbox-Emulator-Files/hdd/xbox_hdd.qcow2` (8 GiB virtual qcow2) via a browser-side qcow2 reader or pre-convert offline with `qemu-img`; request persistent storage and check quota. If a blank image is needed, create partitions + FATX in Rust — xemu itself does not format the HDD at first boot (its prebuilt image was generated out-of-tree with pyfatx from `xemu-dashboard`). Import/export saves. Note: the prebuilt image's `xboxdash.xbe` is xemu's open-source dashboard, not Microsoft's. |
+| Memory units | OPFS | Unpartitioned FATX images with 4096-byte sectors, exposed as `usb-storage` behind the controller USB hub; format/init in Rust. |
 | EEPROM | OPFS blob | Generated like xemu's `eeprom_generation.c`; edited by the settings UI (region, video modes, language, AV pack). |
-| Settings, shader cache, JIT cache, save states | IndexedDB / OPFS | |
+| Settings, shader cache, JIT cache | IndexedDB / OPFS | Save states (post-v1) will use the same stores per §4.9. |
 
 ### 4.7 User experience ("port" feel)
 
 The app opens as a console: a power-on gesture, then the real boot sequence in a
-full-screen canvas. With no disc, the real dashboard boots if present, else the built-in
-launcher (Xbox green/orange visual language) lists disc images and recent titles. A host
-overlay (gamepad- or keyboard-driven, opens paused) offers: change disc, settings (video,
-audio, controllers, storage, EEPROM), save states, screenshots, and the inspector. A
-first-run wizard asks for the two ROM files and a disc folder. Error screens produced by
-the real kernel (missing dashboard/HDD: errors 5, 7, 13, 16, 21 …) get a plain-language
-caption from the shell.
+full-screen canvas. With no disc, the real kernel boots `xboxdash.xbe` from the HDD if
+present (the prebuilt image satisfies this with the open-source dashboard; a Microsoft
+dashboard is optional and requires a user dump, not a v1 requirement). If there is no
+dashboard on the HDD, the shell shows the
+built-in launcher (Xbox green/orange visual language, host UI, not guest code) listing
+disc images and recent titles; choosing a disc requests a machine **reset with that image
+as boot media**, so the real kernel boots the disc. A host overlay (gamepad- or
+keyboard-driven, opens paused) offers: change disc, settings (video, audio, controllers,
+storage, EEPROM), screenshots, and the inspector. Opening the overlay pauses
+the machine at a slice boundary and quiesces renderer/audio. A first-run wizard asks for
+the two ROM files and a disc folder. Error screens produced by the real kernel (missing
+dashboard/HDD: errors 5, 7, 13, 16, 21 …) get a plain-language caption from the shell.
 
 ### 4.8 Debugger / inspector
 
-Memory and register viewers, instruction trace, the live pushbuffer and the generated
-shader for each draw, texture viewer, frame advance, performance overlay (guest MIPS, JIT
-coverage, GPU frame time). Besides development, this is the tool that can capture the exact
-vertex programs Forza uses for its instanced trees — the open question in
-`forza-explorer/HANDOFF.md`. REA (the reverse-engineering MCP server) is used when we need
-to decompile user-supplied binaries (kernel, XBE) to answer such questions.
+**Phase 1 baseline:** serial/`DbgPrint` log, MMIO trace with unhandled-register report,
+register/memory viewer, crash dumps at bad jumps/unhandled MMIO. **Phase 5 full inspector:**
+instruction trace, live pushbuffer and the generated shader for each draw, texture viewer,
+frame advance, performance overlay (guest MIPS, JIT coverage, GPU frame time). Besides
+development, this is the tool that can capture the exact vertex programs Forza uses for its
+instanced trees — the open question in `forza-explorer/HANDOFF.md`. REA (the
+reverse-engineering MCP server) is used when we need to decompile user-supplied binaries
+(kernel, XBE) to answer such questions.
+
+### 4.9 Save states and quiescence (post-v1; design constraints from Phase 1)
+
+Save states are deferred to post-v1 and are not part of any v1 phase gate, but the
+architecture must support them from the start so they can be added without reworking the
+workers or devices:
+
+- All device/CPU state is plain serializable data owned by the machine worker; no host
+  pointers or JS objects. GPU logical state (NV2A registers, surfaces/textures, queues) is
+  serialized; compiled WebGPU pipelines are recreated from disk cache on restore.
+- Snapshot creation happens at a machine-slice boundary. The shell asks machine, renderer
+  and audio to quiesce; machine waits for renderer/audio acknowledgements (no new GPU
+  commands dispatched, PCM ring position captured), serializes CPU/devices/EEPROM and a
+  consistent HDD view (flush or snapshot dirty chunks), then resumes. Restore reverses the
+  order and resets the AudioWorklet ring.
+- JIT-translated code is not serialized; it is recompiled/cached by physical page content
+  hash and validated by the serialized page-version counters and TLB state.
+- Tests: round-trip snapshot/restore at fixed frames compares CPU state, RAM hash and
+  rendered frame hash; restore after page reload; snapshot during pending IDE/DMA.
 
 ## 5. Fidelity checklist
 
-Boot sequence (1BL, 2BL, kernel init, animation) · dashboard from HDD dump · console error
-screens · XDVDFS from plain XISO and raw XGD · FATX on HDD/MU with real save layouts ·
-EEPROM settings incl. AV pack, HDTV modes, PAL/NTSC, widescreen, language · DVD tray
-(eject, media-change notification, multi-disc) · 4 controller ports with XID reports,
-expansion slots, rumble · APU with DSP microcode · NV2A feature set at xemu parity ·
-video output modes with optional CRT filter · region/media checks performed by the real
-kernel (no bypass) · deterministic time (TSC/PIT/vblank relationships) · save states.
+Boot sequence (1BL in real mode, 2BL, kernel init, animation) · dashboard from HDD dump ·
+console error screens · XDVDFS from plain XISO and raw XGD · FATX on HDD/MU with real save
+layouts · EEPROM settings incl. AV pack, HDTV modes, PAL/NTSC, widescreen, language · DVD
+tray (eject, media-change notification, multi-disc) · 4 controller ports with XID reports,
+expansion slots, rumble, memory units · APU with DSP microcode · NV2A feature set at xemu
+parity · video output modes with optional CRT filter · region/media checks performed by the
+real kernel (no bypass) · deterministic time (TSC/PIT/vblank relationships).
 
 ## 6. Roadmap with gates
 
 Each phase ends with something you can see and a go/no-go gate. Progress is logged in
-`plans/progress.md` after every milestone (your forza-explorer convention).
+`plans/progress.md` after every milestone; any missed gate and the resulting decision
+(fallback, re-scope, or proceed with documented risk) is logged in `plans/decisions.md`.
+A gate is not bypassed silently.
 
 ### Phase 0 — Foundations and spikes (kill the unknowns first)
 - Repo scaffold: Cargo workspace + Vite/TypeScript + vitest + puppeteer; COOP/COEP dev
-  server; add the `wasm32-unknown-unknown` target (and `wasm32-wasip1-threads` if atomics
-  are needed); GPL-2.0 `LICENSE`, `NOTICE` crediting xemu/QEMU, `.gitignore` for ROMs,
-  ISOs, HDD images and game-derived traces.
-- Install xemu and Unicorn; you provide the ROM files; xemu boots Forza once so we capture
-  reference screenshots and serial output.
-- Spike A — interpreter speed on a kernel-like microbenchmark (Node and Chrome). **Gate: ≥ 60 MIPS.**
+  server **and static-host config/headers**; add `wasm32-unknown-unknown` target (and
+  `wasm32-wasip1-threads` if atomics are needed); GPL-2.0 `LICENSE`, `NOTICE` crediting
+  xemu/QEMU, `.gitignore` for ROMs, ISOs, HDD images and game-derived traces.
+- Oracles and corpus: install xemu cask + pin Unicorn; **checkout and build xemu from
+  source** at commit `aebf218` (with the small renderer-command-stream dump patch in
+  `tools/xemu-patch/`); validate the existing ROM/HDD assets in `Xbox-Emulator-Files/` by
+  booting Forza once in xemu and capturing reference screenshots/serial log; build the
+  nxdk toolchain and record the exact demo list + pass criteria in `test/nxdk.md`.
+- Spike A — interpreter speed on a kernel-like microbenchmark (Node and Chrome). **Gate:
+  ≥ 60 MIPS.** Also measure per-slice JS return/yield overhead.
 - Spike B — JIT-to-WASM microbenchmark: `call_indirect` dispatcher vs tail calls, compile
-  latency for 4 KB-page modules in a worker. **Gate: ≥ 250 MIPS and ≤ 50 ms per module.**
+  latency for 4 KB-page modules in a worker, posting `WebAssembly.Module` to the machine
+  worker. **Gate: ≥ 250 MIPS and ≤ 50 ms per module.**
 - Spike C — GLSL → glslang(WASM) → SPIR-V → naga(WASM) → WGSL on real xemu shader text.
   **Gate: every sample translates in ≤ 50 ms in a worker.**
 - Spike D — WebGPU in a worker: `writeBuffer` from shared-memory views, `bc1–3` uploads,
-  synchronous readback via `Atomics.wait`. **Gate: ≥ 300 MB/s upload, ≤ 4 ms readback at 640×480.**
-- Spike E — disc streaming throughput and latency on the 3.5 GB xiso. **Gate: ≥ 50 MB/s, ≤ 5 ms for 2 MB reads.**
-- Finish the open research items (Appendix C) and the NV2A → WebGPU feature matrix.
+  synchronous readback via `Atomics.wait`. **Gate: ≥ 300 MB/s upload, ≤ 4 ms readback at
+  640×480.**
+- Spike E — disc streaming throughput and latency on the 3.5 GB xiso. **Gate: ≥ 50 MB/s,
+  ≤ 5 ms for 2 MB reads.**
+- Finish Appendix C research as written deliverables in `plans/research/` (Phase 1 does not
+  start until items 1–5 exist) and the NV2A → WebGPU feature matrix.
+- **Gate failure policy:** on any red gate, record in `plans/decisions.md` whether to
+  apply the stated fallback (e.g. start the JIT earlier, relax interpreter-only Phase 1,
+  direct WGSL port, adjust timing model) or stop; record measured numbers.
 
 ### Phase 1 — The kernel boots (interpreter only, null renderer)
-Complete x86 interpreter (Unicorn-diff tested) · machine skeleton (RAM, flash, PCI, PIC,
-PIT, serial) · SMBus + generated EEPROM · ACPI stubs · OHCI + XID · IDE with ATAPI DVD
-serving the XISO and a FATX HDD, both with async host I/O · NV2A register file + pushbuffer
-parser + null renderer (notifiers, semaphores, flips → black frames) · boot diagnostics
-(serial log, MMIO trace, unhandled-register report, crash dumps).
-**Exit:** with your ROMs and the Forza xiso, the real 1BL → 2BL → kernel runs, CDX
-launches `Forza.xbe`, and Forza executes game code — even if it takes minutes of
-wall-clock. An nxdk "hello" demo prints over serial.
+- **1a — boot ROM:** CPU interpreter with real/protected mode + exceptions; machine
+  skeleton (RAM, flash, PCI, PIC, PIT, serial); serial output from 1BL and 2BL.
+- **1b — kernel init:** SMBus + generated EEPROM + SMC, ACPI stubs, IDE with ATAPI DVD
+  serving the XISO and HDD (qcow2/raw chunk store, async host I/O), OHCI + internal hub +
+  XID, NV2A register file + pushbuffer parser + null renderer (notifiers, semaphores,
+  flips → black frames). Kernel init reaches storage/USB enumeration.
+- **1c — userland:** FATX HDD (open-source dashboard from prebuilt image or kernel error
+  screens), CDX launches `Forza.xbe`, Forza executes game code; nxdk "hello" demo prints
+  over serial.
+- Phase 1 baseline diagnostics: serial log, MMIO trace, unhandled-register report,
+  register/memory view, crash dumps.
+- **Exit:** with the ROMs and Forza xiso, the real 1BL → 2BL → kernel runs, CDX launches
+  `Forza.xbe`, and Forza executes game code — even if it takes minutes of wall-clock. An
+  nxdk "hello" demo prints over serial.
 
 ### Phase 2 — It renders (WebGPU backend)
 Renderer worker and WebGPU backend (render passes, async pipelines + cache, vertex
 staging, DXT textures, depth/stencil, blending) · shader pipeline from Spike C · flips →
 present · frame-diff tool against xemu in headless Chrome.
 **Exit:** boot animation, CDX menu and Forza's legal/title/menu screens match xemu
-screenshots within a perceptual tolerance; ten nxdk graphics demos render.
+screenshots within a recorded perceptual threshold (metric + threshold fixed in test
+config, e.g. per-pixel ΔE/SSIM), and the 10 named nxdk graphics demos in `test/nxdk.md`
+render correctly.
 
 ### Phase 3 — It plays (JIT, audio, input, saves)
-JIT tier for hot blocks with invalidation and interrupt points · APU port → AudioWorklet ·
-Gamepad/keyboard → XID, rumble, four ports · FATX saves (E:\UDATA) and MUs persisted in
-OPFS, with export/import.
-**Exit:** a Forza race at Tsukuba loads, is drivable with a gamepad, with audio, at
-≥ 30 fps in real time (or, if the JIT misses full speed, at a documented fraction with
-correct timing); a save survives a page reload; 25 nxdk demos pass.
+JIT tier for hot blocks with the §4.1 ABI, invalidation and interrupt points · APU port →
+AudioWorklet · Gamepad/keyboard → XID, rumble, four ports · FATX saves (E:\UDATA) and MUs
+persisted in OPFS, with export/import.
+**Exit:** a Forza race at Tsukuba loads, is drivable with a gamepad, with audio, with
+correct timing; the target is ≥ 30 fps in real time. Correct-but-slower is accepted as a
+Phase 3 outcome if the measured fraction and optimization plan are logged in
+`plans/decisions.md` (full speed remains the v1 target and is re-checked at each later
+gate). A FATX game save survives a page reload; the 25 named nxdk demos from
+`test/nxdk.md` pass.
 
 ### Phase 4 — Most games (compatibility and completeness)
-Compatibility runs over your ISOs and nxdk with fixes in fidelity order · remaining NV2A
+Compatibility runs over the corpus (Forza, any additional retail ISOs supplied, and nxdk) with fixes in fidelity order · remaining NV2A
 features (MSAA, cube/3D textures, depth textures, point sprites, thick lines, clip
-planes, logic ops, two-sided stencil, border colour, anisotropic) · dashboard from an HDD
-dump · video modes · EEPROM settings UI · multi-disc swap · NIC link state.
-**Exit:** every title you own that xemu rates "playable" reaches at least "ingame" here
-(target: playable), the dashboard boots, and all nxdk samples pass.
+planes, logic ops, two-sided stencil, border colour, anisotropic) · Microsoft dashboard
+from an HDD dump (optional, if supplied; open-source dashboard already covered in Phase 1) ·
+video modes · EEPROM settings UI · multi-disc swap · NIC link state · performance passes
+toward the v1 real-time target.
+**Exit:** every title in the corpus that xemu rates "playable" reaches at least "ingame"
+here (target: playable), the open-source dashboard boots, and all named nxdk samples in
+`test/nxdk.md` pass.
 
 ### Phase 5 — Port polish
-Save states · screenshots/video · remapping · settings persistence · UI styling ·
-performance passes (block linking, caches) · Safari/Firefox (feature detection,
-single-worker fallback) · packaging and hosting notes (COOP/COEP) · docs and legal.
-**Exit:** a new user goes from zero to driving Forza with only their ROMs and an xiso.
+Screenshots/video · remapping · settings persistence · UI styling · full inspector
+(beyond Phase 1 baseline) · performance passes (block linking, caches) toward the v1
+real-time target (or a recorded decision accepting the shortfall) · Safari/Firefox
+(feature detection, single-worker fallback) · packaging and hosting notes (COOP/COEP) ·
+docs and legal.
+**Exit:** a new user goes from zero to driving Forza at the target performance (or with a
+logged decision) using only their ROMs and an xiso.
+
+### Post-v1 — Save states and extras
+Save states per §4.9 (quiescing, logical GPU state serialization, HDD snapshot, round-trip
+tests) · any deferred Safari/Firefox polish beyond the single-worker fallback.
 
 ## 7. Testing and verification
 
-- **CPU:** decoder vectors from open x86 test data; random-program differential testing
-  against Unicorn (constrained generator: no privileged or I/O instructions; compare
-  registers, flags, memory); targeted sequences per instruction class; known pitfall: QEMU/
-  Unicorn leave some flags undefined — the harness masks those.
-- **Devices:** unit tests against recorded xemu behaviour (ATAPI responses, FATX, SMBus/
-  EEPROM, OHCI enumeration).
+- **CPU:** decoder vectors from open x86 test data; real-mode/reset and protected-mode
+  boot tests; exception-precision tests (faulting instruction leaves exact state);
+  random-program differential testing against Unicorn (constrained generator: no
+  privileged or I/O instructions; compare registers, flags, memory); targeted sequences
+  per instruction class; known pitfall: QEMU/Unicorn leave some flags undefined — the
+  harness masks those.
+- **Devices:** unit tests against recorded xemu behaviour (ATAPI responses, qcow2 import,
+  FATX HDD/MU including 4096-byte-sector XMU, SMBus/EEPROM, OHCI hub/enumeration);
+  scheduler/event-order tests (pending I/O completes on a later slice only);
+  state-serialization checks for the §4.9 constraints (full save-state round-trip tests
+  arrive with the post-v1 feature).
 - **Graphics:** differential replay — run xemu from source with a small patch that dumps
   the renderer command stream plus the guest bytes it read; replay the same pushbuffer
   bytes through our `nv2a` crate in Node and diff the command streams. Then perceptual
   screenshot diffs against xemu at fixed frames in headless Chrome (WebGPU via
-  `--enable-unsafe-webgpu --use-angle=metal`).
-- **Audio:** WAV dumps from both emulators compared by correlation.
+  `--enable-unsafe-webgpu --use-angle=metal`), using the recorded metric/threshold and
+  screen list.
+- **Audio:** WAV dumps from both emulators compared by correlation; underrun/time-dilation
+  behavior checked (no speed-up/pitch shift).
 - **Compatibility database:** `compat/<titleid>.json` (boots / ingame / playable, notes,
-  last tested commit), regenerated by the test runner.
+  last tested commit), regenerated by the test runner over the corpus defined in
+  `test/nxdk.md` and your disc list.
 - **Performance:** MIPS, JIT coverage, frame time and upload throughput tracked in a
   `perf/` log so regressions are visible per milestone.
 
@@ -324,12 +433,16 @@ single-worker fallback) · packaging and hosting notes (COOP/COEP) · docs and l
 
 | Risk | Severity | Mitigation |
 |---|---|---|
-| Browser x86 emulation lands well below full speed | High | Phase 0 spikes A/B decide early; interpreter kept as reference; CheerpX shows 2–9× of native is attainable; slow-motion fallback preserves correct timing. |
-| xemu port is large (~50k lines of C) | High | Phase order puts the smallest path to a boot first; every device is independent; the renderer seam allows a null renderer early. |
+| Browser x86 emulation lands well below full speed | High | Phase 0 spikes A/B decide early; interpreter kept as reference; CheerpX shows 2–9× of native is attainable; slow-motion fallback preserves correct timing; missed gates trigger written decision in `plans/decisions.md`. |
+| CPU boot modes and exceptions (real mode, precise faults, SMC/TLB invalidation) | High | Real-mode reset/1BL tests and Unicorn differential suite before kernel bring-up; interpreter correctness reference first; device/DMA writers all bump page versions. |
+| Async host I/O and worker event loop stalls | Medium | Slice-and-yield contract measured in Spikes A/B; OPFS sync handles for HDD; disc via async `File.slice()`; never block machine worker on JS promises; readback-atomics protocol tested. |
+| xemu port is large (~50k lines of C) | High | Phase order puts the smallest path to a boot first; every device is independent; the renderer seam allows a null renderer early; re-estimate after Phase 0. |
 | WebGPU lacks features xemu's Vulkan path uses | Medium | Feature matrix in Phase 0; per-feature shader/geometry workarounds; measure on real titles before polishing. |
 | GLSL→WGSL bridge (glslang + naga) hits unsupported constructs | Medium | Spike C before depending on it; fallback is a direct WGSL port of the generators. |
-| The real kernel stresses untested corners at boot (IDE identify strings, USB enumeration, EEPROM checksum) | Medium | Port xemu exactly; serial/`DbgPrint` output and MMIO traces; compare against xemu's boot trace. |
-| Cross-origin isolation not available when hosted plainly | Low (Chrome-first) | Dev server and docs ship the headers; single-worker fallback later. |
+| Save states span workers/GPU/HDD (post-v1) | Medium | Out of v1 gates; serializable state and quiescence contract enforced from Phase 1; renderer rebuilds caches from logical state; round-trip tests before the post-v1 feature ships. |
+| Storage assets don't match app assumptions (qcow2 HDD, xemu-dashboard vs MS dashboard, 4096-byte XMU) | Low | qcow2 import path in Phase 1; open-source dashboard for boot tests; XMU modeled as usb-storage behind hub; MS dashboard explicitly a user-supplied dump. |
+| The real kernel stresses untested corners at boot (IDE identify strings, USB enumeration, EEPROM checksum) | Medium | Port xemu exactly; serial/`DbgPrint` output and MMIO traces; compare against xemu's boot trace; Phase 1 sub-milestones. |
+| Cross-origin isolation not available when hosted plainly | Low (Chrome-first) | Dev server and static-host configs ship headers from Phase 0; single-worker fallback later. |
 | Scope creep toward "everything" | Medium | Phased gates; non-goals listed; compatibility list makes progress measurable. |
 | Legal | Low | GPL-2.0 compliance; ROMs/ISOs/dumps user-supplied and never committed; same policy as forza-explorer. |
 
@@ -337,20 +450,21 @@ single-worker fallback) · packaging and hosting notes (COOP/COEP) · docs and l
 
 ```
 xbox-emu/
-  plans/                 this plan, research notes, progress log
+  plans/                 this plan, research notes, progress/decision logs
   crates/
     x86/                 decoder, interpreter, JIT translator (WASM encoder), tests
-    xbox/                machine, bus, PCI, PIC/PIT, IDE, OHCI+XID, SMBus/EEPROM, ACPI, serial
+    xbox/                machine, bus, PCI, PIC/PIT, IDE, OHCI+XID+hub, SMBus/EEPROM, ACPI, serial
     nv2a/                pfifo, pgraph, pbus..pvideo, texture/swizzle, GLSL generators
     apu/                 vp, gp_ep, DSP interpreter, ACI
-    xbe/                 XBE/XDVDFS/FATX parsers for tools and tests
+    xbe/                 XBE/XDVDFS/FATX/qcow2 helpers for tools and tests
   web/
     src/                 shell UI, settings, storage, input
     workers/             machine, renderer, compile
     worklets/            audio
     gpu/                 WebGPU backend (renderer, draw, surface, texture, display)
   tools/                 xbe-info, trace/diff tools, compat runner
-  test/                  vectors, nxdk list, golden traces (no game data committed)
+    xemu-patch/          pinned xemu renderer-command-stream dump patch
+  test/                  vectors, `nxdk.md` (demo list + pass criteria), golden traces (no game data committed)
 ```
 
 Conventions: GPL-2.0 `LICENSE` + `NOTICE`; plans and progress in `plans/`; normal prose;
@@ -359,35 +473,67 @@ runtime, never assumed.
 
 ## 10. Sizing and critical path
 
-Rough new-code estimate: Rust ≈ 30k lines (x86 incl. JIT 12k, machine 8k, NV2A core 8k,
-APU 2–3k), TypeScript ≈ 12k (WebGPU backend 7k, UI 3k, storage/input/audio 2k). The
-critical path is **CPU JIT performance** (Phase 3 gate) and the **WebGPU backend** (Phase
-2); the device ports are voluminous but mechanical. Phases are sized by their exit
-criteria rather than dates; Phase 1–2 is the long pole before anything is playable.
+Rough new-code estimate (deliberately directional — re-estimate at the end of Phase 0
+from spike results and the hardware inventory; these are likely low for the CPU JIT,
+NV2A core and APU relative to the ~50k lines of C being ported): Rust ≈ 30k lines (x86
+incl. JIT 12k, machine 8k, NV2A core 8k, APU 2–3k), TypeScript ≈ 12k (WebGPU backend 7k,
+UI 3k, storage/input/audio 2k). The critical path is **CPU JIT performance** (Phase 3
+gate) and the **WebGPU backend** (Phase 2); the device ports are voluminous but
+mechanical. Phases are sized by their exit criteria rather than dates; Phase 1–2 is the
+long pole before anything is playable.
 
-## 11. Questions for your review
+## 11. Decisions (all review questions resolved)
 
-1. **ROMs:** please have the two files xemu documents (512-byte MCPX boot ROM and a BIOS
-   image) ready for Phase 0, so xemu can validate them before we depend on them.
-2. **HDD dump:** do you have (or can you make) one containing `xboxdash.xbe`? If not, the
-   web launcher covers the no-disc case until you do.
-3. **Performance framing:** full speed is the target but not guaranteed; is "correct but
-   slower" acceptable as a Phase 3 outcome while optimisation continues?
-4. **Shader bridge:** approve the spike-first approach (glslang + naga) with a direct WGSL
-   port as fallback?
-5. **Inspector in Phase 1–2** (as a debugging aid) rather than waiting for Phase 5?
-6. **Deployment:** local dev server only for now, or prepare for static hosting with
-   COOP/COEP headers from the start?
-7. **Naming:** keep `xbox-emu` as the repo and product name?
+**Resolved in rev 3:**
+
+1. **ROMs:** already present in `Xbox-Emulator-Files/`; validate with xemu and use them.
+2. **HDD/dashboard:** use the supplied `xbox_hdd.qcow2` (xemu's open-source dashboard)
+   as the dashboard test image. A Microsoft dashboard dump is optional and not required
+   for v1; if supplied later it can replace the open-source dashboard for Phase 4 checks.
+3. **Shader bridge:** spike glslang + naga first, direct WGSL port as fallback.
+4. **Diagnostics:** baseline diagnostics in Phase 1; full inspector in Phase 5.
+5. **Deployment:** COOP/COEP-ready dev and static hosting from Phase 0.
+6. **Naming:** keep `xbox-emu`.
+7. **Performance framing:** correct-but-slower is accepted at Phase 3 exit with a logged
+   measured fraction and optimization plan; full speed (≥30 fps on the reference machine)
+   remains the v1 target, is re-checked at later gates, and Phase 5 exits on target
+   performance or a recorded decision accepting the shortfall.
+8. **Save states:** deferred to post-v1 (v1.1); not a v1 gate. §4.9 design constraints
+   apply from Phase 1 so the feature remains cheap to add.
+9. **Compatibility corpus:** Forza Motorsport xiso + the named nxdk demos in
+   `test/nxdk.md`; additional retail XISOs can be added whenever available and are not
+   required for any phase gate.
+
+No open questions remain in this plan.
 
 ## Appendix A — Host interface sketch
 
-Imports (machine → host): `disc_read(lba, count, req_id)`, `hdd_read/write`, `gpu_kick`,
-`audio_push`, `time_now_ns`, `rumble(port, l, r)`, `eeprom_save`, `log`.
-Exports (host → machine): `reset`, `load_rom(kind, ptr, len)`, `run_slice(budget_ns)`,
-`set_input(state)`, `io_complete(req_id)`, `jit_register(page, table_index)`.
-Rings: GPU commands (machine → renderer), readbacks (renderer → machine, completion via
-`Atomics.notify`), PCM (machine → worklet), input snapshot (main → machine).
+```
+Imports (machine → host):
+  disc_read(lba, count, req_id) · hdd_read/write(chunk, req_id)
+  gpu_submit / flip · audio_push · time_now_ns · rumble(port, l, r)
+  eeprom_save · log · request_shutdown
+
+Exports (host → machine):
+  reset(boot_media) · load_rom(kind, ptr, len) · run_slice(budget_ns) -> state
+  io_complete(req_id, status) · set_input(state) · gpu_present_done(frame)
+
+Compile-worker protocol:
+  compile_x86(page_id, bytes, options) -> WebAssembly.Module   (posted to machine worker;
+    machine worker instantiates against shared memory and inserts exports into its own Table)
+  compile_shader(glsl) -> WGSL (cached)
+
+Scheduling contract:
+  machine worker JS calls run_slice for ~1 ms; between slices it drains host events,
+    dispatches I/O completions as IRQ on the next slice, and yields via
+    MessageChannel/scheduler.postTask. Atomics.wait is used only for GPU readbacks, and
+    the renderer must fill readbacks without waiting on the machine worker.
+
+Rings:
+  GPU commands (machine → renderer), readbacks (renderer → machine, completion via
+  Atomics.notify), PCM (machine → worklet), input snapshot (main → machine),
+  renderer present/flip completion (renderer → machine), quiesce/ack (shell ↔ workers).
+```
 
 ## Appendix B — Guest-memory layout sketch
 
@@ -399,18 +545,22 @@ Rings: GPU commands (machine → renderer), readbacks (renderer → machine, com
 0xFF00_0000 …              flash (BIOS) + 1BL at top
 port I/O                   PIC 0x20/0xA0, PIT 0x40, IDE 0x1F0/0x170, serial, SMBus, PCI 0xCF8
 ```
-(Exact MMIO bases and IRQ numbers are copied from `hw/xbox/xbox.c` in Phase 1.)
 
-## Appendix C — Open research (Phase 0, inline)
+WASM memory also holds the page-attribute table, software-TLB entries (guest linear
+page → physical/host offset + permissions), per-physical-page code version counters,
+rings and state blocks. Exact MMIO bases, IRQ numbers and reset state are copied from
+`hw/xbox/xbox.c` in Phase 1 and documented in the Phase 0 hardware inventory.
 
-1. Full xemu hardware inventory: devices, MMIO bases, IRQs, DMA, memory map, boot flow,
-   what the kernel needs at each boot step, error codes.
-2. NV2A → WebGPU feature matrix with xemu locations and strategies (incl. how xemu's
-   Vulkan path handles point sprites and clip planes).
-3. Browser API details for 2026 (WebGPU limits, OPFS/File access performance, audio
-   latency, Gamepad haptics, headless-Chrome WebGPU flags).
-4. CPU-in-WASM state of the art (CheerpX, v86, QEMU-TCI) and expected MIPS on this machine.
-5. Disc/storage: XGD layouts and layer breaks, ATPI/ATA command sets the kernel issues,
-   FATX partition/cluster sizes, EEPROM layout, AV-pack detection, save-image header.
-6. Kernel-HLE landscape — no longer needed for the architecture; only the "real kernel's
-   boot expectations" half survives, merged into item 1.
+## Appendix C — Phase 0 research deliverables (written, with acceptance criteria)
+
+These are required artifacts, not optional reading; Phase 1 does not start until items 1–5
+are merged in `plans/research/`.
+
+| # | Deliverable | Must contain |
+|---|---|---|
+| 1 | `hardware-inventory.md` | Full xemu hardware inventory: devices, MMIO bases, IRQ map, DMA, memory map, CPU reset/real-mode entry and boot flow (1BL, 2BL, kernel steps), SMC/EEPROM handshake, kernel error codes, serial paths |
+| 2 | `nv2a-webgpu-matrix.md` | Every NV2A feature × WebGPU support × xemu source location × strategy/fallback (point sprites, clip planes, thick lines, logic ops, separate stencil refs, dest-color inputs, depth formats, MSAA, YUV/palette, etc.); how xemu's Vulkan path handles point sprites and clip planes (`pgraph/glsl/geom.c`, `pgraph/vk/draw.c`) |
+| 3 | `browser-apis.md` | Measured/verified 2026 details: WebGPU limits and headless-Chrome flags, `writeBuffer` from shared views, OPFS quotas/persistence and qcow2 import performance, File System Access, AudioWorklet latency, Gamepad haptics |
+| 4 | `cpu-wasm.md` | State of the art (CheerpX, v86, QEMU-TCI) plus local Spike A/B numbers, slice/yield overhead, module compile latency on this M1 Pro |
+| 5 | `storage.md` | XDVDFS/raw XGD layouts and layer breaks, ATAPI/ATA command sets kernel issues, FATX partition/cluster sizes, XMU format (4096-byte sectors, unpartitioned), qcow2 import, EEPROM layout, AV-pack detection, save-image header |
+| 6 | (dropped) | Kernel-HLE landscape — not needed for the architecture; the real kernel's boot expectations are covered by item 1 |
