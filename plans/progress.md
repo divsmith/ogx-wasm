@@ -86,3 +86,13 @@ Every entry records the milestone, commit hash, commands run, and raw results.
   aebf218), supplied ROMs, no disc, HDD overlay, `-device lpc47m157 -serial file:`; booted to
   dashboard, serial file empty after 30 s.
 - Not traced: what 2BL and the kernel do on the supplied BIOS.
+
+## 2026-12-29 — Appendix C item 5: storage
+
+- Commit: `5f63904`. Path: `plans/research/storage.md`; open questions in §9.
+- Run by the research agent: qcow2 reader vs `qemu-img convert` matched on all 131,072
+  clusters; FATX superblock/FAT/root parse at all five partition offsets; IDE trace from two
+  xemu 0.8.141 runs (throwaway HDD overlay, scratch EEPROM).
+- Corrections: XMU USB block size is 512 (4096 is the FATX sector unit, from a public report,
+  not tested here); cluster size varies by partition; kernel sends ATA SECURITY UNLOCK and
+  DVD MODE SENSE page 0x3E (supports D-1); raw XGD1 needs a 0x18300000 offset.
