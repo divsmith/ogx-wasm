@@ -1,6 +1,6 @@
 # Plan — xbox-emu: the original Xbox in the browser
 
-**Status:** rev 3 (post-review, open questions resolved) for implementation · 2026-12-29 · glm-5.4 · nothing implemented yet.
+**Status:** rev 4 (Phase 0 decisions applied, 2026-12-30; see `plans/decisions.md`) · Phase 0 complete with two gates recorded as failed (D readback, E latency) · Phase 1 not started.
 **Companion facts:** `plans/research/2026-12-29_verified-facts.md` (disc, xemu tree,
 browser platform — all checked today against primary sources).
 
@@ -29,7 +29,7 @@ browser platform — all checked today against primary sources).
 ## 1. Goal
 
 A faithful, hardware-level emulator of the original Xbox (2001) that runs in a browser tab:
-power on → real boot ROM → real kernel → boot animation → dashboard or game, with games
+power on → boot ROM → kernel → boot animation → dashboard or game, with games
 reading a real XISO from your disk, saving to a virtual hard drive, and reacting to a
 gamepad — as closely as a console port allows. The first test title is Forza Motorsport
 (2005); the design must work for retail titles generally.
@@ -305,7 +305,7 @@ layouts · EEPROM settings incl. AV pack, HDTV modes, PAL/NTSC, widescreen, lang
 tray (eject, media-change notification, multi-disc) · 4 controller ports with XID reports,
 expansion slots, rumble, memory units · APU with DSP microcode · NV2A feature set at xemu
 parity · video output modes with optional CRT filter · region/media checks performed by the
-real kernel (no bypass) · deterministic time (TSC/PIT/vblank relationships).
+kernel in the BIOS you supply (we add no bypass of our own; the current BIOS, Complex 4627, is a modified retail image) · deterministic time (TSC/PIT/vblank relationships).
 
 ## 6. Roadmap with gates
 
@@ -330,7 +330,9 @@ A gate is not bypassed silently.
   latency for 4 KB-page modules in a worker, posting `WebAssembly.Module` to the machine
   worker. **Gate: ≥ 250 MIPS and ≤ 50 ms per module.**
 - Spike C — GLSL → glslang(WASM) → SPIR-V → naga(WASM) → WGSL on real xemu shader text.
-  **Gate: every sample translates in ≤ 50 ms in a worker.**
+  **Gate: every vertex and pixel sample translates, with source rewrites, and is accepted by
+  Chrome in ≤ 50 ms in a pre-warmed worker** (restated 2026-12-29; geometry shaders are
+  covered by G-GEOM).
 - Spike D — WebGPU in a worker: `writeBuffer` from shared-memory views, `bc1–3` uploads,
   synchronous readback via `Atomics.wait`. **Gate: ≥ 300 MB/s upload, ≤ 4 ms readback at
   640×480.**
@@ -343,29 +345,39 @@ A gate is not bypassed silently.
   direct WGSL port, adjust timing model) or stop; record measured numbers.
 
 ### Phase 1 — The kernel boots (interpreter only, null renderer)
+Spike E's latency gate failed: add a read-ahead cache to the disc layer in 1b and measure
+the delay the guest sees.
+
+- **Boot milestones signal** (Phase 1): a hardware-access trace (I/O ports, SMC/LED writes)
+  compared against xemu. The supplied BIOS printed nothing on serial in xemu.
 - **1a — boot ROM:** CPU interpreter with real/protected mode + exceptions; machine
-  skeleton (RAM, flash, PCI, PIC, PIT, serial); serial output from 1BL and 2BL.
+  skeleton (RAM, flash, PCI, PIC, PIT, serial); 1BL and 2BL reached, shown by the access trace matching xemu's.
 - **1b — kernel init:** SMBus + generated EEPROM + SMC, ACPI stubs, IDE with ATAPI DVD
   serving the XISO and HDD (qcow2/raw chunk store, async host I/O), OHCI + internal hub +
   XID, NV2A register file + pushbuffer parser + null renderer (notifiers, semaphores,
   flips → black frames). Kernel init reaches storage/USB enumeration.
 - **1c — userland:** FATX HDD (open-source dashboard from prebuilt image or kernel error
-  screens), CDX launches `Forza.xbe`, Forza executes game code; nxdk "hello" demo prints
-  over serial.
+  screens), CDX launches `Forza.xbe`, Forza executes game code; our own nxdk test program
+  writes to the serial port and the output appears.
 - Phase 1 baseline diagnostics: serial log, MMIO trace, unhandled-register report,
   register/memory view, crash dumps.
 - **Exit:** with the ROMs and Forza xiso, the real 1BL → 2BL → kernel runs, CDX launches
-  `Forza.xbe`, and Forza executes game code — even if it takes minutes of wall-clock. An
-  nxdk "hello" demo prints over serial.
+  `Forza.xbe`, and Forza executes game code — even if it takes minutes of wall-clock. Our own
+  nxdk test program, which drives the UART itself, prints over serial.
 
 ### Phase 2 — It renders (WebGPU backend)
+**Entry gate G-GEOM:** before renderer work, a design and prototype replacing the geometry
+shader (depth/W, flat shading, quads, fill modes), executed and compared with xemu, against
+thresholds written down before measuring. Re-measure the failed Spike D readback gate here,
+headed, with real frames and CPU load; read back only dirty surfaces.
+
 Renderer worker and WebGPU backend (render passes, async pipelines + cache, vertex
 staging, DXT textures, depth/stencil, blending) · shader pipeline from Spike C · flips →
 present · frame-diff tool against xemu in headless Chrome.
 **Exit:** boot animation, CDX menu and Forza's legal/title/menu screens match xemu
 screenshots within a recorded perceptual threshold (metric + threshold fixed in test
-config, e.g. per-pixel ΔE/SSIM), and the 10 named nxdk graphics demos in `test/nxdk.md`
-render correctly.
+config, e.g. per-pixel ΔE/SSIM), and 10 named graphics tests render correctly: the 8 visual nxdk
+samples in `test/nxdk.md` plus at least 2 suites from `abaire/nxdk_pgraph_tests`.
 
 ### Phase 3 — It plays (JIT, audio, input, saves)
 JIT tier for hot blocks with the §4.1 ABI, invalidation and interrupt points · APU port →
@@ -375,8 +387,8 @@ persisted in OPFS, with export/import.
 correct timing; the target is ≥ 30 fps in real time. Correct-but-slower is accepted as a
 Phase 3 outcome if the measured fraction and optimization plan are logged in
 `plans/decisions.md` (full speed remains the v1 target and is re-checked at each later
-gate). A FATX game save survives a page reload; the 25 named nxdk demos from
-`test/nxdk.md` pass.
+gate). A FATX game save survives a page reload; 25 named tests pass: the 17 nxdk samples in `test/nxdk.md` plus 8
+`nxdk_pgraph_tests` suites (suites named once built, before Phase 2 starts).
 
 ### Phase 4 — Most games (compatibility and completeness)
 Compatibility runs over the corpus (Forza, any additional retail ISOs supplied, and nxdk) with fixes in fidelity order · remaining NV2A
@@ -500,7 +512,7 @@ long pole before anything is playable.
    performance or a recorded decision accepting the shortfall.
 8. **Save states:** deferred to post-v1 (v1.1); not a v1 gate. §4.9 design constraints
    apply from Phase 1 so the feature remains cheap to add.
-9. **Compatibility corpus:** Forza Motorsport xiso + the named nxdk demos in
+9. **Compatibility corpus:** Forza Motorsport xiso + the named nxdk demos and `nxdk_pgraph_tests` suites in
    `test/nxdk.md`; additional retail XISOs can be added whenever available and are not
    required for any phase gate.
 

@@ -110,3 +110,17 @@ Plan fallbacks: "adjust timing model" or stop. Lead recommendation: keep the gat
 FAIL, proceed with documented risk. Disc I/O is asynchronous to the guest (plan §3), so the
 virtual drive's completion time can absorb a few milliseconds. Add a read-ahead cache in the
 Phase 1b disc layer and measure guest-visible latency there. **Decision: pending owner.**
+
+## 2026-12-30 — Owner accepted the lead's recommendations; open items closed
+
+- **G-D, G-E:** both gates stay recorded as FAILED. Proceed with documented risk. D: re-measure
+  in Phase 2 headed, with real frames and CPU load; read back only dirty surfaces. E: read-ahead
+  cache in Phase 1b; measure guest-visible latency.
+- **D-1:** the plan now says we run whatever BIOS the user supplies and add no bypass of our own.
+- **D-2:** boot milestones use a hardware-access trace compared with xemu; a project-owned nxdk
+  program writes to the UART.
+- **D-4:** add `abaire/nxdk_pgraph_tests`. Counts stay at 10 and 25. The split (Phase 2: 8 nxdk
+  visual + 2 suites; Phase 3: 17 nxdk + 8 suites) is the lead's restatement; the suites are not
+  yet built or named.
+- Plan bumped to rev 4. Other research corrections (matrix §1, inventory §13) are not yet folded
+  into the plan.

@@ -126,3 +126,10 @@ Every entry records the milestone, commit hash, commands run, and raw results.
   Original wording: FAIL (0/231 unmodified; cold first call p50 86.7, max 772 ms).
 - D: FAIL (readback). E: FAIL (latency). Both repeated once, both failed again; `decisions.md`
   G-D and G-E.
+
+## 2026-12-30 — Phase 0 closed
+
+- Owner accepted the recommendations; plan updated to rev 4. Phase 1 not started.
+- Verification before close (commit `737f313`): `cargo check --workspace` ok; `npm test` 4/4;
+  `tsc --noEmit` ok; `validate_assets.py` PASS; `unicorn_smoke.py` PASS; both xemu patches apply
+  to a clean checkout of `aebf218`.
