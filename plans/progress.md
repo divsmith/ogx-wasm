@@ -44,3 +44,27 @@ Every entry records the milestone, commit hash, commands run, and raw results.
 - [ ] Spike E — disc streaming throughput/latency
 - [ ] Appendix C deliverables 1–5 + NV2A→WebGPU matrix
 - [ ] Phase 0 gate review and final verification
+
+## 2026-12-29 22:20 — Resumed; delegation
+
+- State found: untracked partial work in `spikes/{a,c,e,research-browser}`,
+  `tools/oracles/`, `artifacts/xemu/` (ignored). xemu 0.8.141 cask and Unicorn
+  2.1.4 already installed; `~/code/xbox-emu-ref/{xemu,nxdk}` present, xemu at
+  `aebf21894f2b7260e736827943f7e1d8d9b041bd`.
+- The plan file is headed "rev 3"; the task named rev 2. Following the file on disk.
+- `artifacts/xemu/asset-validation.txt` from the earlier session ends `RESULT: FAIL`
+  with 3 failures that look like validator bugs; to be fixed and rerun.
+- Delegated (disjoint ownership; agents do not run git or edit shared files):
+
+| Agent | Owns |
+|---|---|
+| oracles | `tools/oracles/`, `tools/xemu-patch/`, `test/`, `artifacts/`, `reference/` |
+| cpu | `spikes/a/`, `spikes/b/`, `plans/research/cpu-wasm.md` |
+| shader | `spikes/c/` |
+| gpu-browser | `spikes/d/`, `spikes/research-browser/`, `plans/research/browser-apis.md` |
+| disc | `spikes/e/` |
+| hw-inventory | `plans/research/hardware-inventory.md` |
+| nv2a-matrix | `plans/research/nv2a-webgpu-matrix.md` |
+| storage | `plans/research/storage.md` |
+
+- Official gate numbers come from serial reruns by the lead after agents finish.
