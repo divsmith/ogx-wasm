@@ -70,3 +70,43 @@ The owner accepted the lead's recommendation. Supersedes "pending owner" under G
 - **Still unverified:** no translated shader has been executed; NaN/Inf and fma/precise behaviour.
 - Point size is dropped by a rewrite, so points are drawn as expanded quads; `uint-texture-fetch`
   loses sampler state on X8Y24 depth.
+
+## 2026-12-29 — G-D: Spike D readback gate FAILED
+
+Gate: >= 300 MB/s upload and <= 4 ms readback at 640x480. Official serial run (commit
+`b572c0b`), primary config headless-metal, p95 of the worse of back-to-back and paced:
+
+| Config | Official | Repeat |
+|---|---|---|
+| headless-metal (primary, gated) | **7.50 FAIL** (p99 10.15, max 12.13) | **6.10 FAIL** |
+| headless-default | 7.52 | 3.14 |
+| headless + mapSync flag | 4.82 | 2.65 |
+| headed-metal | 2.91 | 2.42 |
+
+Upload PASS (682 and 701 MB/s). Only the paced (16 ms) series fails; back-to-back is under
+1 ms at p95. Cause not established (inferred: GPU or scheduler wake-up cost between sparse
+submissions). The agent's earlier 2.16 ms did not reproduce. The headed figures pass at p95,
+but the primary config is not being switched after seeing the results.
+
+Plan fallbacks: "adjust timing model" or stop. Lead recommendation: keep the gate and its
+FAIL, proceed with documented risk: the plan already dilates virtual time around readbacks;
+design Phase 2 to read back only dirty surfaces; re-measure in Phase 2 headed, with real
+frames and CPU load. **Decision: pending owner.**
+
+## 2026-12-29 — G-E: Spike E latency gate FAILED
+
+Gate: >= 50 MB/s and <= 5 ms for 2 MB reads. Cold reads, request to bytes in shared memory,
+p95 of the worst of 3 trials:
+
+| Series | Official | Repeat |
+|---|---|---|
+| back-to-back | **6.29 FAIL** (pooled 5.31; max 31.2) | 3.08 PASS |
+| 100 ms idle gaps | **6.96 FAIL** | **8.12 FAIL** |
+
+Throughput PASS (805 and 1127 MB/s worst trial). 0 integrity mismatches. Node reads the same
+data at p95 0.84 ms, so the cost is in the browser read path or its scheduling (inferred).
+
+Plan fallbacks: "adjust timing model" or stop. Lead recommendation: keep the gate and its
+FAIL, proceed with documented risk. Disc I/O is asynchronous to the guest (plan §3), so the
+virtual drive's completion time can absorb a few milliseconds. Add a read-ahead cache in the
+Phase 1b disc layer and measure guest-visible latency there. **Decision: pending owner.**

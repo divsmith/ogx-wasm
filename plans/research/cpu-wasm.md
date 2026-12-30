@@ -9,13 +9,13 @@ search-result summary (source not read), **[I]** inferred.
 
 - Every browser x86 emulator that runs real code at usable speed interprets cold code
   and compiles hot code to WebAssembly modules at run time. [V: CheerpX, v86, qemu-wasm]
-- On this M1 Pro, the spike interpreter runs about 100 MIPS and the spike translator
-  about 260-340 MIPS (Chrome) through a `call_indirect` dispatcher, on a small synthetic workload.
-  Both are provisional (section 3).
+- On this M1 Pro, the spike interpreter runs about 123 MIPS and the spike translator
+  about 362 MIPS (Chrome) through a `call_indirect` dispatcher, on a small synthetic workload
+  (official idle-machine run, section 3).
 - A Pentium III at 733 MHz may well retire several hundred million instructions per
   second in real code (the IPC is not measured here). The dispatcher result therefore
   does **not** show that full speed is reachable. [I]
-- The translator's margin over the 250 MIPS gate is small (about 1.05-1.35x in Chrome).
+- The translator's margin over the 250 MIPS gate is small (about 1.45x in Chrome on an idle machine, and below it under heavy load).
 
 ## 2. State of the art
 
@@ -70,33 +70,33 @@ search-result summary (source not read), **[I]** inferred.
   cause is that a function already executing does not switch to optimised code. Weak
   evidence; recheck before relying on it. [I]
 
-## 3. Local measurements (PROVISIONAL)
+## 3. Local measurements
 
-**The lead replaces this section with serial reruns on an idle machine.** These were
-taken with load averages of 25-80 on an 8-core M1 Pro (16 GB), Node 26.15.1, headless
-Chrome 159.0.8154.113. Reproduce with `spikes/a/run.sh` and `spikes/b/run.sh`.
+Sections 3.1 marked "official" come from the lead's serial run on 2026-12-29 (commit
+`b572c0b`, load average about 2), raw output in `spikes/{a,b}/results/`. Sections 3.2 and 3.3
+are the agent's earlier ranges under load; official module latency is given in 3.1.
+M1 Pro (16 GB), Node 26.15.1, headless Chrome 159.0.8154.113.
 
 Method: a synthetic C workload built by clang for i386 (48.3 M instructions per run; a
 REP string instruction counts once), run with 4 KB guest paging, shared memory and a
 software TLB. Results are checked against Unicorn (GPRs, memory hash, and exact retired
 count on a shorter run). See the spike READMEs.
 
-### 3.1 Throughput (median MIPS of 9 runs, 1 ms slices with MessageChannel yield)
+### 3.1 Throughput and latency (official; median MIPS, 1 ms slices with MessageChannel yield)
 
 | Engine | Chrome worker | Node worker | Gate |
 |---|---|---|---|
-| Interpreter (spike A) | 99-103 | 96-101 (49 in one run under load) | >= 60 |
-| JIT, `call_indirect` dispatcher (**gated**) | 264-337 | 352 (39-50 in two runs under load) | >= 250 |
-| JIT, `return_call_indirect` | 255-330 | 326 (58-102 under load) | info |
-| JIT, block-linked `return_call` (optimistic) | 299-400 | 405 (66-347 under load) | info |
+| Interpreter (spike A) | 122.8 | 123.0 | >= 60 |
+| JIT, `call_indirect` dispatcher (**gated**) | 362.4 | 390.4 | >= 250 |
+| JIT, `return_call_indirect` | 379.4 | 424.9 | info |
+| JIT, block-linked `return_call` (optimistic) | 450.2 | 471.2 | info |
+| Module end-to-end max, representative pages | 15.8 ms | 23.9 ms | <= 50 ms |
 
-- The low Node JIT runs are contention, not a code path difference: the same code under
-  load ~55 delivered 250-300 MIPS per **CPU**-second in Node while wall-clock was
-  35-55 MIPS (ad hoc check, not part of the harness). They are still failures of that run, and only an idle rerun settles them.
-- Tail calls gave no gain over the dispatcher here; direct linking gave 13-22% in Chrome.
+- Under load (25-80) earlier runs fell to 39-50 MIPS in Node and 170-372 ms module
+  latency, so both gates depend on the CPU being available.
+- On the idle run tail calls gained 5-9% over the dispatcher and direct linking about 20-25%.
 - Helper calls per run that the translator does not inline: about 0.97 M interpreter
-  single-steps (REP strings and similar) and 0.67 M condition-code evaluations. Both are
-  obvious optimisation targets; their cost was not measured separately.
+  single-steps and 0.67 M condition-code evaluations; their cost was not measured separately.
 
 ### 3.2 Slice and yield overhead (spike A; raw task round trip, no work)
 

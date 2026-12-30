@@ -9,6 +9,12 @@ Raw data: `spikes/d/results/`, `spikes/research-browser/results/`. Probe code:
 work shared the machine (load average about 3 to 20 for the figures quoted), so treat
 them as provisional.
 
+> **Official gate result (lead, idle machine, commit `b572c0b`): Spike D readback FAILS.**
+> Primary config (headless, `--use-angle=metal`) paced p95 7.50 ms, repeat 6.10 ms, against
+> <= 4 ms. Headed Chrome measured 2.91 and 2.42 ms. Upload passes (682 MB/s). The readback
+> figures in section 4 are the agent's earlier run and did not reproduce. See
+> `plans/decisions.md` G-D.
+
 ## 1. Headless Chrome and the WebGPU adapter
 
 - [M] Headless Chrome on macOS gets a hardware adapter with **no flags**:
@@ -213,8 +219,8 @@ https://developer.mozilla.org/en-US/docs/Web/API/AudioContext/outputLatency
 
 ## 9. Decisions this suggests
 
-1. Keep the plan's readback protocol; budget with p99 about 6 ms, not p50, and retest
-   under emulator load.
+1. Readback protocol: the gate failed (note at top); budget for 6-10 ms p99 in headless and
+   retest under emulator load.
 2. HDD and memory units: one OPFS file of appended chunks plus a persisted chunk map;
    1 MiB chunks are adequate for the supplied image, 64 KiB avoids worst-case waste.
 3. Request persistence, expect refusal, handle quota errors, provide export.

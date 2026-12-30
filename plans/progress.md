@@ -110,3 +110,19 @@ Every entry records the milestone, commit hash, commands run, and raw results.
 ## 2026-12-29 — Spike C
 
 - Commit: `6274389`. Path: `spikes/c/`. Result and decision: `decisions.md` G-C.
+
+## 2026-12-29 — Appendix C items 3 and 4; Spikes A, B, D, E harnesses
+
+- Commits: `09a692b` (A, B, E and `cpu-wasm.md`), `025a7bc` (D and `browser-apis.md`).
+
+## 2026-12-29 23:04–23:17 — Official serial runs
+
+- Commit: `b572c0b`. Command: `caffeinate -dims ./spikes/<x>/run.sh`, x = a..e, one at a time;
+  load average 1.8–4.1 (another session's processes were running). Raw output:
+  `spikes/<x>/results/` including `official-console.txt`.
+- A: PASS. Interpreter 123.0 MIPS Node, 122.8 Chrome (gate >= 60).
+- B: PASS. Dispatcher 390.4 Node, 362.4 Chrome (>= 250); module max 23.9 / 15.8 ms (<= 50).
+- C: restated gate PASS. Pre-warmed first call max 21.7 ms, warm max 23.3 ms, 231/231.
+  Original wording: FAIL (0/231 unmodified; cold first call p50 86.7, max 772 ms).
+- D: FAIL (readback). E: FAIL (latency). Both repeated once, both failed again; `decisions.md`
+  G-D and G-E.
