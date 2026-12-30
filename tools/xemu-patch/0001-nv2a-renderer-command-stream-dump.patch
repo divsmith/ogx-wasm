@@ -1,0 +1,624 @@
+diff -ruN a/hw/xbox/nv2a/pgraph/dump.c b/hw/xbox/nv2a/pgraph/dump.c
+--- a/hw/xbox/nv2a/pgraph/dump.c	1969-12-31 16:00:00
++++ b/hw/xbox/nv2a/pgraph/dump.c	2026-12-29 22:38:55
+@@ -0,0 +1,565 @@
++/*
++ * xbox-emu oracle: NV2A renderer command-stream dump.
++ *
++ * Wraps PGRAPHRenderer.ops and records, for every guest-initiated renderer
++ * command, the PGRAPH state delta and the guest VRAM ranges the command reads.
++ * The record format is documented in tools/xemu-patch/FORMAT.md (xbox-emu).
++ *
++ * The output contains game-derived data. Never commit it.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2 of the License, or (at your option) any later version.
++ */
++#include "hw/xbox/nv2a/nv2a_int.h"
++#include "dump.h"
++#include "texture.h"
++
++#define DUMP_VERSION 1
++
++enum {
++    REC_INFO = 1,
++    REC_OP = 2,
++    REC_REGS = 3,
++    REC_STATE = 4,
++    REC_MEM = 5,
++    REC_END = 6,
++};
++
++enum {
++    OP_CLEAR_REPORT_VALUE = 1,
++    OP_CLEAR_SURFACE,
++    OP_DRAW_BEGIN,
++    OP_DRAW_END,
++    OP_FLIP_STALL,
++    OP_FLUSH_DRAW,
++    OP_GET_REPORT,
++    OP_IMAGE_BLIT,
++    OP_SURFACE_UPDATE,
++    OP_FLUSH_PENDING_REPORTS,
++};
++
++enum {
++    ST_VSH_PROGRAM = 1,
++    ST_VSH_CONSTANTS,
++    ST_LTCTXA,
++    ST_LTCTXB,
++    ST_LTC1,
++    ST_PIPELINE,
++    ST_VERTEX_ATTRS,
++    ST_INLINE_ARRAY,
++    ST_INLINE_ELEMENTS,
++    ST_INLINE_BUFFER,
++    ST_DRAW_ARRAYS,
++    ST_BLIT,
++    ST_COUNT,
++};
++
++enum {
++    MEM_VERTEX = 1,
++    MEM_TEXTURE,
++    MEM_PALETTE,
++    MEM_SURFACE_COLOR,
++    MEM_SURFACE_ZETA,
++    MEM_BLIT_SRC,
++    MEM_BLIT_DST,
++};
++
++static const PGRAPHRenderer *real;
++static PGRAPHRenderer wrapper;
++
++static struct {
++    FILE *f;
++    uint64_t bytes, max_bytes;
++    uint32_t seq, frame, start_frame, num_frames;
++    bool done;
++    uint32_t regs_shadow[0x2000];
++    uint64_t state_hash[ST_COUNT];
++    GHashTable *seen_mem;
++} dump;
++
++static uint64_t fnv1a(uint64_t h, const void *data, size_t len)
++{
++    const uint8_t *p = data;
++    for (size_t i = 0; i < len; i++) {
++        h = (h ^ p[i]) * 0x100000001b3ULL;
++    }
++    return h;
++}
++#define FNV_INIT 0xcbf29ce484222325ULL
++
++static bool active(void)
++{
++    return dump.f && !dump.done && dump.frame >= dump.start_frame;
++}
++
++static void put(const void *data, size_t len)
++{
++    if (len && fwrite(data, 1, len, dump.f) != len) {
++        fprintf(stderr, "nv2a-dump: write failed, dump stopped\n");
++        dump.done = true;
++    }
++    dump.bytes += len;
++}
++
++static void record_header(uint32_t type, uint32_t len)
++{
++    uint32_t h[2] = { type, len };
++    put(h, sizeof(h));
++}
++
++static void finish(const char *why)
++{
++    if (!dump.f || dump.done) {
++        return;
++    }
++    record_header(REC_END, strlen(why));
++    put(why, strlen(why));
++    fclose(dump.f);
++    dump.f = NULL;
++    dump.done = true;
++    fprintf(stderr, "nv2a-dump: finished (%s), %u ops, %" PRIu64 " bytes\n",
++            why, dump.seq, dump.bytes);
++}
++
++static void emit_state(uint32_t id, const void *data, size_t len)
++{
++    uint64_t h = fnv1a(fnv1a(FNV_INIT, &len, sizeof(len)), data, len);
++    if (dump.state_hash[id] == h) {
++        return;
++    }
++    dump.state_hash[id] = h;
++    record_header(REC_STATE, 4 + len);
++    put(&id, 4);
++    put(data, len);
++}
++
++static void emit_mem(NV2AState *d, uint32_t kind, hwaddr addr, size_t len)
++{
++    size_t vram_size = memory_region_size(d->vram);
++    if (!len || addr >= vram_size) {
++        return;
++    }
++    len = MIN(len, vram_size - addr);
++
++    /*
++     * Snapshot first: the guest CPU keeps running and can write VRAM while we
++     * record, and the stored bytes must match the stored hash.
++     */
++    g_autofree uint8_t *copy = g_memdup2(d->vram_ptr + addr, len);
++
++    struct QEMU_PACKED {
++        uint32_t kind;
++        uint64_t addr;
++        uint32_t len;
++        uint64_t hash;
++        uint8_t has_data;
++    } m = { kind, addr, len, fnv1a(FNV_INIT, copy, len), 0 };
++
++    uint64_t key = fnv1a(FNV_INIT, &m.addr, sizeof(m.addr) + sizeof(m.len) +
++                                             sizeof(m.hash));
++    if (!g_hash_table_contains(dump.seen_mem, &key)) {
++        uint64_t *k = g_new(uint64_t, 1);
++        *k = key;
++        g_hash_table_add(dump.seen_mem, k);
++        m.has_data = 1;
++    }
++    record_header(REC_MEM, sizeof(m) + (m.has_data ? len : 0));
++    put(&m, sizeof(m));
++    if (m.has_data) {
++        put(copy, len);
++    }
++}
++
++static void emit_regs(PGRAPHState *pg)
++{
++    static uint32_t pairs[0x2000][2];
++    uint32_t n = 0;
++    for (unsigned int i = 0; i < 0x2000; i += 4) {
++        /* regs_ is indexed by byte offset; only multiples of 4 are used */
++        if (pg->regs_[i] != dump.regs_shadow[i]) {
++            dump.regs_shadow[i] = pg->regs_[i];
++            pairs[n][0] = i;
++            pairs[n][1] = pg->regs_[i];
++            n++;
++        }
++    }
++    if (n) {
++        record_header(REC_REGS, n * 8);
++        put(pairs, n * 8);
++    }
++}
++
++static void emit_pipeline_state(PGRAPHState *pg)
++{
++    struct {
++        uint32_t primitive_mode, surface_type;
++        uint32_t z_format, color_format, zeta_format;
++        uint32_t log_width, log_height;
++        uint32_t clip_x, clip_y, clip_width, clip_height, anti_aliasing;
++        uint32_t color_pitch, color_offset, zeta_pitch, zeta_offset;
++        uint32_t dma_color, dma_zeta, dma_a, dma_b;
++        uint32_t dma_vertex_a, dma_vertex_b;
++    } s = {
++        pg->primitive_mode, pg->surface_type,
++        pg->surface_shape.z_format, pg->surface_shape.color_format,
++        pg->surface_shape.zeta_format,
++        pg->surface_shape.log_width, pg->surface_shape.log_height,
++        pg->surface_shape.clip_x, pg->surface_shape.clip_y,
++        pg->surface_shape.clip_width, pg->surface_shape.clip_height,
++        pg->surface_shape.anti_aliasing,
++        pg->surface_color.pitch, pg->surface_color.offset,
++        pg->surface_zeta.pitch, pg->surface_zeta.offset,
++        pg->dma_color, pg->dma_zeta, pg->dma_a, pg->dma_b,
++        pg->dma_vertex_a, pg->dma_vertex_b,
++    };
++    emit_state(ST_PIPELINE, &s, sizeof(s));
++}
++
++static void emit_common_state(PGRAPHState *pg)
++{
++    emit_regs(pg);
++    emit_pipeline_state(pg);
++    emit_state(ST_VSH_PROGRAM, pg->program_data, sizeof(pg->program_data));
++    emit_state(ST_VSH_CONSTANTS, pg->vsh_constants, sizeof(pg->vsh_constants));
++    emit_state(ST_LTCTXA, pg->ltctxa, sizeof(pg->ltctxa));
++    emit_state(ST_LTCTXB, pg->ltctxb, sizeof(pg->ltctxb));
++    emit_state(ST_LTC1, pg->ltc1, sizeof(pg->ltc1));
++}
++
++static void emit_geometry(NV2AState *d)
++{
++    PGRAPHState *pg = &d->pgraph;
++    struct {
++        uint32_t dma_select, offset, format, size, count, stride;
++        uint32_t inline_array_offset;
++        float inline_value[4];
++    } attrs[NV2A_VERTEXSHADER_ATTRIBUTES];
++
++    for (int i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
++        VertexAttribute *a = &pg->vertex_attributes[i];
++        attrs[i].dma_select = a->dma_select;
++        attrs[i].offset = a->offset;
++        attrs[i].format = a->format;
++        attrs[i].size = a->size;
++        attrs[i].count = a->count;
++        attrs[i].stride = a->stride;
++        attrs[i].inline_array_offset = a->inline_array_offset;
++        memcpy(attrs[i].inline_value, a->inline_value,
++               sizeof(a->inline_value));
++    }
++    emit_state(ST_VERTEX_ATTRS, attrs, sizeof(attrs));
++
++    uint32_t min_el = UINT32_MAX, max_el = 0;
++    if (pg->draw_arrays_length) {
++        min_el = pg->draw_arrays_min_start;
++        max_el = pg->draw_arrays_max_count - 1;
++        static int32_t da[ARRAY_SIZE(pg->draw_arrays_start)][2];
++        for (unsigned int i = 0; i < pg->draw_arrays_length; i++) {
++            da[i][0] = pg->draw_arrays_start[i];
++            da[i][1] = pg->draw_arrays_count[i];
++        }
++        emit_state(ST_DRAW_ARRAYS, da, pg->draw_arrays_length * 8);
++    } else if (pg->inline_elements_length) {
++        for (unsigned int i = 0; i < pg->inline_elements_length; i++) {
++            min_el = MIN(min_el, pg->inline_elements[i]);
++            max_el = MAX(max_el, pg->inline_elements[i]);
++        }
++        emit_state(ST_INLINE_ELEMENTS, pg->inline_elements,
++                   pg->inline_elements_length * 4);
++    } else if (pg->inline_buffer_length) {
++        for (int i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
++            VertexAttribute *a = &pg->vertex_attributes[i];
++            if (a->inline_buffer_populated) {
++                size_t len = pg->inline_buffer_length * 4 * sizeof(float);
++                uint8_t *buf = g_malloc(4 + len);
++                uint32_t slot = i;
++                memcpy(buf, &slot, 4);
++                memcpy(buf + 4, a->inline_buffer, len);
++                dump.state_hash[ST_INLINE_BUFFER] = 0; /* one per slot */
++                emit_state(ST_INLINE_BUFFER, buf, 4 + len);
++                g_free(buf);
++            }
++        }
++        return;
++    } else if (pg->inline_array_length) {
++        emit_state(ST_INLINE_ARRAY, pg->inline_array,
++                   pg->inline_array_length * 4);
++        return;
++    } else {
++        return;
++    }
++
++    for (int i = 0; i < NV2A_VERTEXSHADER_ATTRIBUTES; i++) {
++        VertexAttribute *a = &pg->vertex_attributes[i];
++        if (!a->count) {
++            continue;
++        }
++        DMAObject dma = nv_dma_load(
++            d, a->dma_select ? pg->dma_vertex_b : pg->dma_vertex_a);
++        hwaddr addr = (dma.address & 0x07FFFFFF) + a->offset +
++                      (hwaddr)min_el * a->stride;
++        size_t len = (size_t)(max_el - min_el) * a->stride +
++                     (size_t)a->size * a->count;
++        emit_mem(d, MEM_VERTEX, addr, len);
++    }
++}
++
++static void emit_textures(NV2AState *d)
++{
++    PGRAPHState *pg = &d->pgraph;
++    for (int i = 0; i < NV2A_MAX_TEXTURES; i++) {
++        if (!pgraph_is_texture_enabled(pg, i)) {
++            continue;
++        }
++        TextureShape shape = pgraph_get_texture_shape(pg, i);
++        emit_mem(d, MEM_TEXTURE, pgraph_get_texture_phys_addr(pg, i),
++                 pgraph_get_texture_length(pg, &shape));
++        if (shape.color_format ==
++            NV097_SET_TEXTURE_FORMAT_COLOR_SZ_I8_A8R8G8B8) {
++            size_t len;
++            hwaddr addr =
++                pgraph_get_texture_palette_phys_addr_length(pg, i, &len);
++            emit_mem(d, MEM_PALETTE, addr, len);
++        }
++    }
++}
++
++static void emit_surface(NV2AState *d, bool color)
++{
++    PGRAPHState *pg = &d->pgraph;
++    Surface *s = color ? &pg->surface_color : &pg->surface_zeta;
++    unsigned int fmt = color ? pg->surface_shape.color_format
++                             : pg->surface_shape.zeta_format;
++    if (!fmt || !s->pitch) {
++        return;
++    }
++    DMAObject dma = nv_dma_load(d, color ? pg->dma_color : pg->dma_zeta);
++    unsigned int width, height;
++    if (pg->surface_type == NV097_SET_SURFACE_FORMAT_TYPE_SWIZZLE) {
++        width = 1 << pg->surface_shape.log_width;
++        height = 1 << pg->surface_shape.log_height;
++    } else {
++        width = pg->surface_shape.clip_x + pg->surface_shape.clip_width;
++        height = pg->surface_shape.clip_y + pg->surface_shape.clip_height;
++    }
++    pgraph_apply_anti_aliasing_factor(pg, &width, &height);
++    emit_mem(d, color ? MEM_SURFACE_COLOR : MEM_SURFACE_ZETA,
++             (dma.address & 0x07FFFFFF) + s->offset,
++             (size_t)s->pitch * height);
++}
++
++static void emit_blit(NV2AState *d)
++{
++    PGRAPHState *pg = &d->pgraph;
++    ContextSurfaces2DState *c = &pg->context_surfaces_2d;
++    ImageBlitState *b = &pg->image_blit;
++    uint32_t st[] = {
++        b->operation, b->in_x, b->in_y, b->out_x, b->out_y, b->width,
++        b->height, c->color_format, c->source_pitch, c->dest_pitch,
++        c->source_offset, c->dest_offset, c->dma_image_source,
++        c->dma_image_dest,
++    };
++    emit_state(ST_BLIT, st, sizeof(st));
++
++    unsigned int bpp =
++        c->color_format == NV062_SET_COLOR_FORMAT_LE_Y8 ? 1 :
++        c->color_format == NV062_SET_COLOR_FORMAT_LE_R5G6B5 ? 2 : 4;
++    if (!b->width || !b->height) {
++        return;
++    }
++    DMAObject src = nv_dma_load(d, c->dma_image_source);
++    DMAObject dst = nv_dma_load(d, c->dma_image_dest);
++    emit_mem(d, MEM_BLIT_SRC,
++             (src.address & 0x07FFFFFF) + c->source_offset +
++                 (hwaddr)b->in_y * c->source_pitch + b->in_x * bpp,
++             (size_t)(b->height - 1) * c->source_pitch + b->width * bpp);
++    /* Destination is read for blend operations and partially covered rows. */
++    emit_mem(d, MEM_BLIT_DST,
++             (dst.address & 0x07FFFFFF) + c->dest_offset +
++                 (hwaddr)b->out_y * c->dest_pitch + b->out_x * bpp,
++             (size_t)(b->height - 1) * c->dest_pitch + b->width * bpp);
++}
++
++static void emit_op(uint32_t op, uint32_t param)
++{
++    uint32_t p[4] = { op, dump.seq++, dump.frame, param };
++    record_header(REC_OP, sizeof(p));
++    put(p, sizeof(p));
++    if (dump.bytes >= dump.max_bytes) {
++        finish("size limit");
++    }
++}
++
++/*
++ * Record order for one command: state deltas and memory records first, then the
++ * OP record that consumes them.
++ */
++#define RECORD(body)        \
++    do {                    \
++        if (active()) {     \
++            body;           \
++        }                   \
++    } while (0)
++
++static void w_clear_report_value(NV2AState *d)
++{
++    RECORD(emit_op(OP_CLEAR_REPORT_VALUE, 0));
++    real->ops.clear_report_value(d);
++}
++
++static void w_clear_surface(NV2AState *d, uint32_t parameter)
++{
++    RECORD({
++        emit_common_state(&d->pgraph);
++        emit_surface(d, true);
++        emit_surface(d, false);
++        emit_op(OP_CLEAR_SURFACE, parameter);
++    });
++    real->ops.clear_surface(d, parameter);
++}
++
++static void w_draw_begin(NV2AState *d)
++{
++    RECORD({
++        emit_common_state(&d->pgraph);
++        emit_op(OP_DRAW_BEGIN, d->pgraph.primitive_mode);
++    });
++    real->ops.draw_begin(d);
++}
++
++static void record_draw(NV2AState *d, uint32_t op)
++{
++    emit_common_state(&d->pgraph);
++    emit_textures(d);
++    emit_surface(d, true);
++    emit_surface(d, false);
++    emit_geometry(d);
++    emit_op(op, d->pgraph.primitive_mode);
++}
++
++static void w_draw_end(NV2AState *d)
++{
++    RECORD(record_draw(d, OP_DRAW_END));
++    real->ops.draw_end(d);
++}
++
++static void w_flush_draw(NV2AState *d)
++{
++    RECORD(record_draw(d, OP_FLUSH_DRAW));
++    real->ops.flush_draw(d);
++}
++
++static void w_flip_stall(NV2AState *d)
++{
++    RECORD({
++        emit_common_state(&d->pgraph);
++        emit_op(OP_FLIP_STALL, 0);
++    });
++    real->ops.flip_stall(d);
++    if (dump.f && !dump.done) {
++        dump.frame++;
++        fflush(dump.f);
++        if (dump.frame >= dump.start_frame + dump.num_frames) {
++            finish("frame limit");
++        }
++    }
++}
++
++static void w_get_report(NV2AState *d, uint32_t parameter)
++{
++    RECORD(emit_op(OP_GET_REPORT, parameter));
++    real->ops.get_report(d, parameter);
++}
++
++static void w_image_blit(NV2AState *d)
++{
++    RECORD({
++        emit_common_state(&d->pgraph);
++        emit_blit(d);
++        emit_op(OP_IMAGE_BLIT, 0);
++    });
++    real->ops.image_blit(d);
++}
++
++static void w_surface_update(NV2AState *d, bool upload, bool color_write,
++                             bool zeta_write)
++{
++    RECORD(emit_op(OP_SURFACE_UPDATE,
++                   upload | (color_write << 1) | (zeta_write << 2)));
++    real->ops.surface_update(d, upload, color_write, zeta_write);
++}
++
++static void w_flush_pending_reports(NV2AState *d)
++{
++    RECORD(emit_op(OP_FLUSH_PENDING_REPORTS, 0));
++    real->ops.flush_pending_reports(d);
++}
++
++static void dump_atexit(void)
++{
++    finish("process exit");
++}
++
++static uint32_t env_u32(const char *name, uint32_t fallback)
++{
++    const char *v = g_getenv(name);
++    return v && *v ? (uint32_t)g_ascii_strtoull(v, NULL, 10) : fallback;
++}
++
++static bool dump_open(const char *dir, const char *renderer_name)
++{
++    g_autofree char *path = g_build_filename(dir, "nv2a_dump.bin", NULL);
++    if (g_mkdir_with_parents(dir, 0700) != 0 ||
++        !(dump.f = fopen(path, "wb"))) {
++        fprintf(stderr, "nv2a-dump: cannot create %s\n", path);
++        return false;
++    }
++    dump.start_frame = env_u32("XEMU_NV2A_DUMP_START", 0);
++    dump.num_frames = env_u32("XEMU_NV2A_DUMP_FRAMES", 3);
++    dump.max_bytes = (uint64_t)env_u32("XEMU_NV2A_DUMP_MAX_MB", 512) << 20;
++    dump.seen_mem = g_hash_table_new_full(g_int64_hash, g_int64_equal,
++                                          g_free, NULL);
++
++    put("NV2ADUMP", 8);
++    uint32_t version = DUMP_VERSION;
++    put(&version, 4);
++    g_autofree char *info = g_strdup_printf(
++        "renderer=%s\nstart_frame=%u\nframes=%u\n", renderer_name,
++        dump.start_frame, dump.num_frames);
++    record_header(REC_INFO, strlen(info));
++    put(info, strlen(info));
++    atexit(dump_atexit);
++    fprintf(stderr, "nv2a-dump: writing %s\n", path);
++    return true;
++}
++
++const PGRAPHRenderer *pgraph_dump_wrap(const PGRAPHRenderer *r)
++{
++    const char *dir = g_getenv("XEMU_NV2A_DUMP");
++    if (!dir || !*dir) {
++        return r;
++    }
++    if (!dump.seen_mem && !dump_open(dir, r->name)) {
++        return r;
++    }
++    real = r;
++    wrapper = *r;
++#define WRAP(name)                          \
++    if (r->ops.name) {                      \
++        wrapper.ops.name = w_##name;        \
++    }
++    WRAP(clear_report_value)
++    WRAP(clear_surface)
++    WRAP(draw_begin)
++    WRAP(draw_end)
++    WRAP(flip_stall)
++    WRAP(flush_draw)
++    WRAP(get_report)
++    WRAP(image_blit)
++    WRAP(surface_update)
++    WRAP(flush_pending_reports)
++#undef WRAP
++    return &wrapper;
++}
+diff -ruN a/hw/xbox/nv2a/pgraph/dump.h b/hw/xbox/nv2a/pgraph/dump.h
+--- a/hw/xbox/nv2a/pgraph/dump.h	1969-12-31 16:00:00
++++ b/hw/xbox/nv2a/pgraph/dump.h	2026-12-29 22:25:41
+@@ -0,0 +1,21 @@
++/*
++ * xbox-emu oracle: NV2A renderer command-stream dump (see
++ * tools/xemu-patch/FORMAT.md in xbox-emu).
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2 of the License, or (at your option) any later version.
++ */
++#ifndef HW_XBOX_NV2A_PGRAPH_DUMP_H
++#define HW_XBOX_NV2A_PGRAPH_DUMP_H
++
++typedef struct PGRAPHRenderer PGRAPHRenderer;
++
++/*
++ * Returns |real| unchanged unless XEMU_NV2A_DUMP names a directory, in which
++ * case returns a wrapper that records each command before forwarding it.
++ */
++const PGRAPHRenderer *pgraph_dump_wrap(const PGRAPHRenderer *real);
++
++#endif
+diff -ruN a/hw/xbox/nv2a/pgraph/meson.build b/hw/xbox/nv2a/pgraph/meson.build
+--- a/hw/xbox/nv2a/pgraph/meson.build	2026-12-29 22:25:40
++++ b/hw/xbox/nv2a/pgraph/meson.build	2026-12-29 22:25:41
+@@ -1,4 +1,5 @@
+ specific_ss.add(files(
++	'dump.c',
+ 	'pgraph.c',
+ 	'profile.c',
+ 	'rdi.c',
+diff -ruN a/hw/xbox/nv2a/pgraph/pgraph.c b/hw/xbox/nv2a/pgraph/pgraph.c
+--- a/hw/xbox/nv2a/pgraph/pgraph.c	2026-12-29 22:25:40
++++ b/hw/xbox/nv2a/pgraph/pgraph.c	2026-12-29 22:25:41
+@@ -22,6 +22,7 @@
+ #include <math.h>
+ 
+ #include "hw/xbox/nv2a/nv2a_int.h"
++#include "dump.h"
+ #include "ui/xemu-notifications.h"
+ #include "ui/xemu-settings.h"
+ #include "util.h"
+@@ -368,6 +369,9 @@
+         local_err = NULL;
+         return false;
+     }
++
++    /* xbox-emu oracle: no-op unless XEMU_NV2A_DUMP is set */
++    pg->renderer = pgraph_dump_wrap(pg->renderer);
+ 
+     return true;
+ }

@@ -1,0 +1,19 @@
+diff -ruN a/ui/xui/main.cc b/ui/xui/main.cc
+--- a/ui/xui/main.cc	2026-12-29 22:27:47
++++ b/ui/xui/main.cc	2026-12-29 22:27:47
+@@ -332,6 +332,15 @@
+         SDL_GL_SetSwapInterval(g_vsync ? 1 : 0);
+     }
+ 
++    /* xbox-emu oracle: XEMU_SHOT_INTERVAL=<seconds> saves a screenshot of the
++     * guest framebuffer to general.screenshot_dir periodically. */
++    static const char *shot_env = getenv("XEMU_SHOT_INTERVAL");
++    static Uint64 next_shot_ms = 0;
++    if (shot_env && atoi(shot_env) > 0 && SDL_GetTicks() >= next_shot_ms) {
++        next_shot_ms = SDL_GetTicks() + 1000ULL * atoi(shot_env);
++        g_screenshot_pending = true;
++    }
++
+     if (g_screenshot_pending) {
+         SaveScreenshot(g_tex, g_flip_req);
+         g_screenshot_pending = false;
