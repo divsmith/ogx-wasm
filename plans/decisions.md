@@ -51,3 +51,22 @@ are 17 samples in total, 8 with visual output as their purpose, 3 using the NV2A
 files, hardware golden images; cloned for counting, not built) as the graphics corpus and restate
 both counts; (b) lower the counts to what exists. Lead recommendation: (a). **Open, owner.**
 The stock nxdk hello prints to screen, not serial (see D-2).
+
+## 2026-12-29 — G-C resolution (approved by owner)
+
+The owner accepted the lead's recommendation. Supersedes "pending owner" under G-C.
+
+- **Bridge:** keep glslang(WASM) + naga(WASM). Build the source rewrites into the Rust generator
+  ports. Pre-warm the compile worker at start-up.
+- **Gate C, restated:** every vertex and pixel sample translates, with the rewrites, and is accepted
+  by Chrome in <= 50 ms in a pre-warmed worker. Previous wording: "every sample translates in
+  <= 50 ms in a worker". The original failure (0/231 unmodified; cold first call over 50 ms) stays
+  on record.
+- **Fallback retained:** direct WGSL emitters if rendered output does not match xemu.
+- **New gate G-GEOM (geometry-stage replacement), required before Phase 2 renderer work:** a design
+  and prototype covering depth/W, flat shading, quads and fill modes without a geometry shader,
+  checked by executing it against xemu output. Pass thresholds are to be written down before the
+  prototype is measured. Phase 1 (null renderer) is not blocked by it.
+- **Still unverified:** no translated shader has been executed; NaN/Inf and fma/precise behaviour.
+- Point size is dropped by a rewrite, so points are drawn as expanded quads; `uint-texture-fetch`
+  loses sampler state on X8Y24 depth.
