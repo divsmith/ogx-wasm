@@ -68,3 +68,21 @@ Every entry records the milestone, commit hash, commands run, and raw results.
 | storage | `plans/research/storage.md` |
 
 - Official gate numbers come from serial reruns by the lead after agents finish.
+
+## 2026-12-29 — Appendix C item 2: NV2A → WebGPU matrix
+
+- Commit: `5411342`. Path: `plans/research/nv2a-webgpu-matrix.md`. Document only; nothing run on a GPU.
+- Lead spot check: `geom.c` `pgraph_glsl_need_geom` returns true for filled triangles and
+  false for points (read at aebf218). Confirmed.
+- Largest finding, absent from the plan: xemu uses a geometry shader for every non-point
+  primitive and WebGPU has none. Also: occlusion queries give no pixel counts; WGSL may
+  assume no NaN/Inf. Plan corrections C1–C10 are in section 1 of the document.
+
+## 2026-12-29 — Appendix C item 1: hardware inventory
+
+- Commit: `5f4d61a`. Path: `plans/research/hardware-inventory.md` (corrections in §13, open
+  questions in §14).
+- Run by the research agent: installed xemu 0.8.141 (release commit 9896f073, not the pinned
+  aebf218), supplied ROMs, no disc, HDD overlay, `-device lpc47m157 -serial file:`; booted to
+  dashboard, serial file empty after 30 s.
+- Not traced: what 2BL and the kernel do on the supplied BIOS.
