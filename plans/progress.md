@@ -96,3 +96,17 @@ Every entry records the milestone, commit hash, commands run, and raw results.
 - Corrections: XMU USB block size is 512 (4096 is the FATX sector unit, from a public report,
   not tested here); cluster size varies by partition; kernel sends ATA SECURITY UNLOCK and
   DVD MODE SENSE page 0x3E (supports D-1); raw XGD1 needs a 0x18300000 offset.
+
+## 2026-12-29 — Oracles and corpus
+
+- Commit: `3300278`. Paths: `tools/oracles/`, `tools/xemu-patch/`, `test/nxdk.md`.
+- Agent results: asset validator fixed (3 parser bugs), PASS; Unicorn 2.1.4 smoke PASS; xemu
+  aebf218 built with dump + screenshot patches; Forza boot dump 7,298 ops / 3,535 draws (stopped
+  at 256 MB cap); 17/17 nxdk samples built and showed output in patched xemu; originals' SHA-256
+  unchanged.
+- Gaps: serial log 0 bytes on every run; retail-path Forza menus not reached; `build.sh` not run
+  from a fresh copy; only the OpenGL renderer exercised.
+
+## 2026-12-29 — Spike C
+
+- Commit: `6274389`. Path: `spikes/c/`. Result and decision: `decisions.md` G-C.
