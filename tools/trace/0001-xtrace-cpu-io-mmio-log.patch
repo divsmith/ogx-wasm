@@ -1,0 +1,256 @@
+--- a/accel/tcg/cputlb.c
++++ b/accel/tcg/cputlb.c
+@@ -2328,6 +2328,22 @@
+         }
+     }
+     return ret;
++}
++
++/* xtrace: CPU-granularity log of MMIO data accesses (target code sets it). */
++void (*xtrace_mem_hook)(CPUState *cpu, int is_write, uint64_t paddr,
++                        unsigned size, uint64_t val, uintptr_t ra);
++
++static void xtrace_mmio(CPUState *cpu, int is_write, MMULookupPageData *p,
++                        MMUAccessType type, unsigned size, uint64_t val,
++                        uintptr_t ra)
++{
++    if (unlikely(p->flags & TLB_MMIO) && xtrace_mem_hook &&
++        type != MMU_INST_FETCH) {
++        xtrace_mem_hook(cpu, is_write,
++                        p->full->phys_addr + (p->addr & ~TARGET_PAGE_MASK),
++                        size, val, ra);
++    }
+ }
+ 
+ static uint8_t do_ld1_mmu(CPUState *cpu, vaddr addr, MemOpIdx oi,
+@@ -2340,7 +2356,9 @@
+     crosspage = mmu_lookup(cpu, addr, oi, ra, access_type, &l);
+     tcg_debug_assert(!crosspage);
+ 
+-    return do_ld_1(cpu, &l.page[0], l.mmu_idx, access_type, ra);
++    uint8_t ret = do_ld_1(cpu, &l.page[0], l.mmu_idx, access_type, ra);
++    xtrace_mmio(cpu, 0, &l.page[0], access_type, 1, ret, ra);
++    return ret;
+ }
+ 
+ static uint16_t do_ld2_mmu(CPUState *cpu, vaddr addr, MemOpIdx oi,
+@@ -2354,7 +2372,9 @@
+     cpu_req_mo(cpu, TCG_MO_LD_LD | TCG_MO_ST_LD);
+     crosspage = mmu_lookup(cpu, addr, oi, ra, access_type, &l);
+     if (likely(!crosspage)) {
+-        return do_ld_2(cpu, &l.page[0], l.mmu_idx, access_type, l.memop, ra);
++        ret = do_ld_2(cpu, &l.page[0], l.mmu_idx, access_type, l.memop, ra);
++        xtrace_mmio(cpu, 0, &l.page[0], access_type, 2, ret, ra);
++        return ret;
+     }
+ 
+     a = do_ld_1(cpu, &l.page[0], l.mmu_idx, access_type, ra);
+@@ -2378,7 +2398,9 @@
+     cpu_req_mo(cpu, TCG_MO_LD_LD | TCG_MO_ST_LD);
+     crosspage = mmu_lookup(cpu, addr, oi, ra, access_type, &l);
+     if (likely(!crosspage)) {
+-        return do_ld_4(cpu, &l.page[0], l.mmu_idx, access_type, l.memop, ra);
++        ret = do_ld_4(cpu, &l.page[0], l.mmu_idx, access_type, l.memop, ra);
++        xtrace_mmio(cpu, 0, &l.page[0], access_type, 4, ret, ra);
++        return ret;
+     }
+ 
+     ret = do_ld_beN(cpu, &l.page[0], 0, l.mmu_idx, access_type, l.memop, ra);
+@@ -2399,7 +2421,9 @@
+     cpu_req_mo(cpu, TCG_MO_LD_LD | TCG_MO_ST_LD);
+     crosspage = mmu_lookup(cpu, addr, oi, ra, access_type, &l);
+     if (likely(!crosspage)) {
+-        return do_ld_8(cpu, &l.page[0], l.mmu_idx, access_type, l.memop, ra);
++        ret = do_ld_8(cpu, &l.page[0], l.mmu_idx, access_type, l.memop, ra);
++        xtrace_mmio(cpu, 0, &l.page[0], access_type, 8, ret, ra);
++        return ret;
+     }
+ 
+     ret = do_ld_beN(cpu, &l.page[0], 0, l.mmu_idx, access_type, l.memop, ra);
+@@ -2752,6 +2776,8 @@
+     tcg_debug_assert(!crosspage);
+ 
+     do_st_1(cpu, &l.page[0], val, l.mmu_idx, ra);
++    /* After the store: io_prepare may restart the instruction. */
++    xtrace_mmio(cpu, 1, &l.page[0], MMU_DATA_STORE, 1, val, ra);
+ }
+ 
+ static void do_st2_mmu(CPUState *cpu, vaddr addr, uint16_t val,
+@@ -2765,6 +2791,8 @@
+     crosspage = mmu_lookup(cpu, addr, oi, ra, MMU_DATA_STORE, &l);
+     if (likely(!crosspage)) {
+         do_st_2(cpu, &l.page[0], val, l.mmu_idx, l.memop, ra);
++        /* After the store: io_prepare may restart the instruction. */
++        xtrace_mmio(cpu, 1, &l.page[0], MMU_DATA_STORE, 2, val, ra);
+         return;
+     }
+ 
+@@ -2787,6 +2815,8 @@
+     crosspage = mmu_lookup(cpu, addr, oi, ra, MMU_DATA_STORE, &l);
+     if (likely(!crosspage)) {
+         do_st_4(cpu, &l.page[0], val, l.mmu_idx, l.memop, ra);
++        /* After the store: io_prepare may restart the instruction. */
++        xtrace_mmio(cpu, 1, &l.page[0], MMU_DATA_STORE, 4, val, ra);
+         return;
+     }
+ 
+@@ -2808,6 +2838,8 @@
+     crosspage = mmu_lookup(cpu, addr, oi, ra, MMU_DATA_STORE, &l);
+     if (likely(!crosspage)) {
+         do_st_8(cpu, &l.page[0], val, l.mmu_idx, l.memop, ra);
++        /* After the store: io_prepare may restart the instruction. */
++        xtrace_mmio(cpu, 1, &l.page[0], MMU_DATA_STORE, 8, val, ra);
+         return;
+     }
+ 
+--- a/target/i386/tcg/system/misc_helper.c
++++ b/target/i386/tcg/system/misc_helper.c
+@@ -27,41 +27,119 @@
+ #include "exec/cputlb.h"
+ #include "tcg/helper-tcg.h"
+ #include "hw/i386/apic.h"
++#include "exec/cpu-common.h"
++
++/*
++ * xtrace: log every port I/O and MMIO access as issued by the CPU to
++ * $XTRACE_FILE: "<op> <addr> <size> <value> <linear pc>". Stops after
++ * $XTRACE_LIMIT lines.
++ */
++extern void (*xtrace_mem_hook)(CPUState *cpu, int is_write, uint64_t paddr,
++                               unsigned size, uint64_t val, uintptr_t ra);
++static FILE *xtrace_f;
++static uint64_t xtrace_left = UINT64_MAX;
++
++static void xtrace_log(CPUState *cpu, const char *op, uint64_t addr,
++                       unsigned size, uint64_t val, uintptr_t ra)
++{
++    CPUX86State *env = cpu_env(cpu);
++    target_ulong eip = env->eip;
++    int cc_op = env->cc_op;
++    uint32_t pc;
++
++    if (!xtrace_f || !xtrace_left) {
++        return;
++    }
++    /* Recover the pc of the accessing instruction, then undo the restore. */
++    if (ra) {
++        cpu_restore_state(cpu, ra);
++    }
++    pc = env->segs[R_CS].base + env->eip;
++    env->eip = eip;
++    env->cc_op = cc_op;
++
++    fprintf(xtrace_f, "%s %08" PRIx64 " %u %0*" PRIx64 " %08x\n", op, addr,
++            size, size * 2, val & MAKE_64BIT_MASK(0, size * 8), pc);
++    if (!--xtrace_left) {
++        fflush(xtrace_f);
++    }
++}
++
++static void xtrace_mem(CPUState *cpu, int is_write, uint64_t paddr,
++                       unsigned size, uint64_t val, uintptr_t ra)
++{
++    const char *op = is_write ? "mw" : "mr";
++
++    if (size == 8) {
++        xtrace_log(cpu, op, paddr, 4, val, ra);
++        xtrace_log(cpu, op, paddr + 4, 4, val >> 32, ra);
++    } else {
++        xtrace_log(cpu, op, paddr, size, val, ra);
++    }
++}
++
++static void __attribute__((constructor)) xtrace_init(void)
++{
++    const char *path = getenv("XTRACE_FILE");
++    const char *limit = getenv("XTRACE_LIMIT");
++
++    if (!path) {
++        return;
++    }
++    xtrace_f = fopen(path, "w");
++    if (!xtrace_f) {
++        perror("XTRACE_FILE");
++        exit(1);
++    }
++    if (limit) {
++        xtrace_left = strtoull(limit, NULL, 0);
++    }
++    xtrace_mem_hook = xtrace_mem;
++}
+ 
+ void helper_outb(CPUX86State *env, uint32_t port, uint32_t data)
+ {
++    xtrace_log(env_cpu(env), "ow", port, 1, data, GETPC());
+     address_space_stb(&address_space_io, port, data,
+                       cpu_get_mem_attrs(env), NULL);
+ }
+ 
+ target_ulong helper_inb(CPUX86State *env, uint32_t port)
+ {
+-    return address_space_ldub(&address_space_io, port,
+-                              cpu_get_mem_attrs(env), NULL);
++    target_ulong val = address_space_ldub(&address_space_io, port,
++                                        cpu_get_mem_attrs(env), NULL);
++    xtrace_log(env_cpu(env), "ir", port, 1, val, GETPC());
++    return val;
+ }
+ 
+ void helper_outw(CPUX86State *env, uint32_t port, uint32_t data)
+ {
++    xtrace_log(env_cpu(env), "ow", port, 2, data, GETPC());
+     address_space_stw(&address_space_io, port, data,
+                       cpu_get_mem_attrs(env), NULL);
+ }
+ 
+ target_ulong helper_inw(CPUX86State *env, uint32_t port)
+ {
+-    return address_space_lduw(&address_space_io, port,
+-                              cpu_get_mem_attrs(env), NULL);
++    target_ulong val = address_space_lduw(&address_space_io, port,
++                                        cpu_get_mem_attrs(env), NULL);
++    xtrace_log(env_cpu(env), "ir", port, 2, val, GETPC());
++    return val;
+ }
+ 
+ void helper_outl(CPUX86State *env, uint32_t port, uint32_t data)
+ {
++    xtrace_log(env_cpu(env), "ow", port, 4, data, GETPC());
+     address_space_stl(&address_space_io, port, data,
+                       cpu_get_mem_attrs(env), NULL);
+ }
+ 
+ target_ulong helper_inl(CPUX86State *env, uint32_t port)
+ {
+-    return address_space_ldl(&address_space_io, port,
+-                             cpu_get_mem_attrs(env), NULL);
++    target_ulong val = address_space_ldl(&address_space_io, port,
++                                        cpu_get_mem_attrs(env), NULL);
++    xtrace_log(env_cpu(env), "ir", port, 4, val, GETPC());
++    return val;
+ }
+ 
+ target_ulong helper_read_cr8(CPUX86State *env)
+--- a/hw/xbox/nv2a/nv2a.c
++++ b/hw/xbox/nv2a/nv2a.c
+@@ -22,6 +22,7 @@
+ #include "hw/xbox/nv2a/nv2a_int.h"
+ #include "hw/xbox/smbus.h"
+ #include "qemu/main-loop.h"
++#include "qemu/memalign.h"
+ 
+ void nv2a_update_irq(NV2AState *d)
+ {
+@@ -228,7 +229,11 @@
+ 
+ 
+     /* RAMIN - should be in vram somewhere, but not quite sure where atm */
+-    memory_region_init_ram(&d->ramin, OBJECT(d), "nv2a-ramin", 0x100000, &error_fatal);
++    /* xtrace: a RAM device, so CPU accesses to PRAMIN take the MMIO path. */
++    void *ramin_buf = qemu_memalign(qemu_real_host_page_size(), 0x100000);
++    memset(ramin_buf, 0, 0x100000);
++    memory_region_init_ram_device_ptr(&d->ramin, OBJECT(d), "nv2a-ramin",
++                                      0x100000, ramin_buf);
+     /* memory_region_init_alias(&d->ramin, "nv2a-ramin", &d->vram,
+                          memory_region_size(d->vram) - 0x100000,
+                          0x100000); */

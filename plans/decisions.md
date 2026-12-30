@@ -124,3 +124,10 @@ Phase 1b disc layer and measure guest-visible latency there. **Decision: pending
   yet built or named.
 - Plan bumped to rev 4. Other research corrections (matrix §1, inventory §13) are not yet folded
   into the plan.
+
+## 2026-12-30 — 1a: minimal SMBus/SMC pulled forward from 1b (lead's choice)
+
+2BL does the SMC challenge/response, so it cannot be passed without the SMBus host and SMC. 1a
+includes them, plus empty encoder, temperature and EEPROM devices. EEPROM generation stays in 1b.
+"Reached 1BL and 2BL" is read as: strict trace match through the last 2BL access.
+

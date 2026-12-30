@@ -21,3 +21,6 @@ version = "0.1.0"
 [[package]]
 name = "xbox-xbox"
 version = "0.1.0"
+dependencies = [
+ "xbox-x86",
+]

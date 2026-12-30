@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "xbox-emu xbox crate (Phase 0 scaffold; implementation begins in Phase 1)"
+description = "xbox-emu xbox crate (machine, PCI and devices)"
 
 [dependencies]
+xbox-x86 = { path = "../x86" }

@@ -1,7 +1,28 @@
-# Phase 0 progress log
+# Progress log
 
-Scope: Phase 0 foundations, benchmark spikes A–E, and Appendix C research deliverables.
 Every entry records the milestone, commit hash, commands run, and raw results.
+Entries are history; the status below is current.
+
+## Current status (2026-12-30)
+
+Phase 0 is closed. **Milestone 1a is met** (entry below); 1b has not started.
+
+| Phase 0 item | Result |
+|---|---|
+| Repo scaffold | Done |
+| Oracles and corpus | Done, with the gaps listed under "Oracles and corpus" below |
+| Spike A, interpreter speed | PASS |
+| Spike B, JIT-to-WASM | PASS |
+| Spike C, shader bridge | PASS as restated; FAILED as first written |
+| Spike D, WebGPU upload/readback | **FAILED** (readback); proceeding with documented risk |
+| Spike E, disc streaming | **FAILED** (latency); proceeding with documented risk |
+| Appendix C research 1–5 and NV2A → WebGPU matrix | Done |
+
+Carried forward (details in `decisions.md`):
+
+- Phase 1b: add a disc read-ahead cache and measure guest-visible latency (G-E).
+- Before Phase 2 renderer work: pass gate G-GEOM; name the `nxdk_pgraph_tests` suites.
+- In Phase 2: re-measure readback headed, with real frames and CPU load (G-D).
 
 ## 2026-12-29 — Phase 0 started
 
@@ -32,18 +53,6 @@ Every entry records the milestone, commit hash, commands run, and raw results.
   - `npm run typecheck` → `tsc --noEmit` passed with no output.
   - Puppeteer launch against `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`
     → `Chrome/159.0.8154.113`.
-
-## Pending milestones
-
-- [ ] Oracles and corpus (xemu cask, Unicorn, pinned xemu source + patch, asset validation, nxdk toolchain + test/nxdk.md)
-- [ ] Oracles and corpus (xemu cask, Unicorn, pinned xemu source + patch, asset validation, nxdk toolchain + test/nxdk.md)
-- [ ] Spike A — interpreter speed + slice/yield overhead
-- [ ] Spike B — JIT-to-WASM throughput + compile latency + Module transfer
-- [ ] Spike C — GLSL → glslang WASM → SPIR-V → naga WASM → WGSL
-- [ ] Spike D — WebGPU worker upload/readback
-- [ ] Spike E — disc streaming throughput/latency
-- [ ] Appendix C deliverables 1–5 + NV2A→WebGPU matrix
-- [ ] Phase 0 gate review and final verification
 
 ## 2026-12-29 22:20 — Resumed; delegation
 
@@ -141,3 +150,32 @@ Every entry records the milestone, commit hash, commands run, and raw results.
 - `verified-facts.md` gets a new §6 of corrections; its original text is unchanged.
 - Appendix C acceptance criteria are left as originally written. §10 size estimate not revised.
 - Documents only; nothing built or run.
+
+## 2026-12-30 — Milestone 1a: boot ROM and 2BL
+
+- Commit: none yet (work is uncommitted in the working tree).
+- Added: interpreter (`crates/x86`), machine (`crates/xbox`: RAM, flash, MCPX overlay, PCI, PIC,
+  PIT, Super-I/O serial, NV2A registers, and a minimal SMBus/SMC), runner `xbox-boot`,
+  xemu trace oracle (`tools/trace/`), Unicorn differential test (`tools/cpu-diff/`).
+- **Criterion: PASS.** Our port/MMIO trace matches xemu's in strict mode (no tolerances) through
+  reference line 322, the last 2BL access:
+  `python3 tools/trace/compare.py artifacts/trace/reference.trace artifacts/trace/ours/boot.trace --strict --until 322`
+  → `matched: 322 accesses` / `RESULT: match through reference line 322`.
+  Reference: xemu `aebf218` plus the trace patch (SHA-256 `c35a5f14…d356a1`). Ours: `e242dcb1…5d7a`,
+  identical over two runs. Negative control: one changed value is reported as a divergence.
+- Milestones (lines; stage taken from xemu's logged pc): MCPX ROM 1–229; MCPX disable 230–231;
+  SMC challenge 238–259; response 265/272; kernel from 323.
+- Beyond the criterion: the trace still matches through line 382 (kernel). First divergence at 383:
+  IDE (00:09.0) command/status reads `00000000`, xemu `02800000`. Left for 1b. With the budget
+  raised to 200 M instructions the CPU is at `8001b02e`, as at 50 M; not investigated.
+- Checks: `cargo test --workspace` 19 + 6 passed; `cargo clippy --workspace --all-targets` no
+  warnings; `cargo fmt --check` ok; wasm32 library build ok; `tools/cpu-diff/diff.py --cases
+  20000` seeds 11 and 12, 0 mismatches each; `npm test` 4/4; `tsc --noEmit` ok.
+- Not covered by the evidence: RAM contents (only port/MMIO accesses are compared); the
+  differential test omits paging, segmentation, far transfers, interrupts, system instructions
+  and I/O; x87/MMX/SSE are unimplemented (reported, not skipped); the wasm build was not run.
+  `tools/trace/build.sh` was not run from a clean copy.
+- **Speed:** about 21 MIPS over the first 10 M instructions and 34–37 MIPS over longer runs,
+  native release, load average 4–8. Spike A measured 123 MIPS. Cause not profiled.
+- Observed: 2BL runs at linear `0x0040xxxx`, not `0x80400000` as `hardware-inventory.md` says.
+
