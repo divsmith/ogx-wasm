@@ -101,3 +101,16 @@ depth formats, MSAA, YUV/palette formats); how xemu's Vulkan path handles point 
 and clip planes (`pgraph/glsl/geom.c`, `pgraph/vk/draw.c`); glslang→naga feasibility;
 per-instruction JIT performance numbers on this machine; exact ROM file requirements
 (512-byte boot ROM + a 256 KB–1 MB BIOS image, per `hw/xbox/xbox.c`).
+
+## 6. Corrections from Phase 0 research (added 2026-12-30; these override the text above)
+
+- §2: any non-empty BIOS file whose size is a multiple of 64 KiB sets `bios_size` (also below
+  256 KiB); other sizes fall back to reading 256 KiB. No range is enforced. The supplied 1 MiB
+  file is four identical 256 KiB copies.
+- §2: the MCPX mapping is a writable, BIOS-sized RAM overlay at the top of 4 GiB with the 512
+  bytes at its end, removed by LPC config 0x80 bit 1.
+- §2: the Vulkan dynamic line width is the surface upscale factor, so 1 px lines are parity.
+- §3: the 3.6-8.9x figure is not independent; TabBench is maintained by CheerpX's vendor and
+  shows 32-58x on Node.js workloads.
+
+Sources: `hardware-inventory.md` §13, `nv2a-webgpu-matrix.md` §1, `cpu-wasm.md` §2.1.

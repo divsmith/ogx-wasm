@@ -1,6 +1,6 @@
 # Plan — xbox-emu: the original Xbox in the browser
 
-**Status:** rev 4 (Phase 0 decisions applied, 2026-12-30; see `plans/decisions.md`) · Phase 0 complete with two gates recorded as failed (D readback, E latency) · Phase 1 not started.
+**Status:** rev 5 (Phase 0 decisions and research corrections applied, 2026-12-30; see `plans/decisions.md`) · Phase 0 complete with two gates recorded as failed (D readback, E latency) · Phase 1 not started.
 **Companion facts:** `plans/research/2026-12-29_verified-facts.md` (disc, xemu tree,
 browser platform — all checked today against primary sources).
 
@@ -137,9 +137,10 @@ the machine worker, not in shared memory.
 
 ### 4.1 CPU core (`crates/x86`) — new
 
-- **Coverage:** starts from CPU reset in **16-bit real mode** at the flash reset vector
-  (`CS.base = 0xFFFF0000`, `EIP = 0xFFF0`), including real-mode and unreal/big-real-mode
-  segment tricks 1BL/2BL use before switching to **protected mode**; segment bases/limits;
+- **Coverage:** starts from CPU reset in **16-bit real mode** at the reset vector
+  (`CS.base = 0xFFFF0000`, `EIP = 0xFFF0`), which lies in the **MCPX ROM overlay**, not in
+  flash. 1BL leaves real mode almost immediately; real and big-real mode must still be
+  correct before the switch to **protected mode**; segment bases/limits;
   GDT/LDT/IDT, ring transitions/TSS, paging with 4 KB and 4 MB pages; full i386 plus
   Pentium III Coppermine extensions — x87, MMX, **SSE1 only (no SSE2)**, CMOV/FCMOV,
   CMPXCHG8B, CPUID (what xemu's `pentium3` reports), the MSRs the kernel touches, RDTSC at
@@ -177,14 +178,15 @@ the machine worker, not in shared memory.
 
 | Device | xemu source | Notes / port order |
 |---|---|---|
-| Machine, RAM, flash, PCI config | `hw/xbox/xbox.c` (534), `xbox_pci.c` (591) | First: memory map, ROM loading, CPU type/reset state |
-| Interrupts & timers | QEMU i8259 ×2, i8254 PIT (`xbox.c:272,285`) | IRQ routing copied verbatim; exact map recorded in Phase 0 inventory |
+| Machine, RAM, flash, PCI config | `hw/xbox/xbox.c` (534), `xbox_pci.c` (591) | First: memory map, ROM loading, CPU type/reset state. Device MMIO/I/O bases are guest-programmed PCI BARs. TSC 733,333,333 Hz. The MCPX overlay is a writable, BIOS-sized window at the top of 4 GiB with the 512-byte ROM at its end, removed via LPC config 0x80 bit 1 |
+| Interrupts & timers | QEMU i8259 ×2, i8254 PIT (`xbox.c:272,285`) | Routing is guest-programmed (LPC 0x64/0x68/0x6C): port the mechanism, not a table. PIT clock 1.125 MHz. Include ELCR and the Xbox i8259 deviations |
 | NV2A | `hw/xbox/nv2a/*` + `pgraph/*` | see §4.3; `null` renderer first (Phase 1); include register files needed by kernel/boot (PFIFO, PGRAPH, PFB/PRAMIN, PTIMER, PCRTC, PBUS/PVIDEO as inventory shows) |
-| IDE: DVD (ATAPI) + HDD (ATA) | QEMU `hw/ide/{core,atapi,dma}.c` | Async host I/O; XISO/XGD mapping in Rust; HDD backing supports imported qcow2 or raw chunk store (§4.6) |
-| USB OHCI + XID gamepad + MU | QEMU `hcd-ohci.c`, `dev-hub.c`, `dev-storage.c`, `xid.c`, `xid-gamepad.c` | 4 ports; controller internal USB hub; interrupt URBs at 4 ms SOF cadence; XMU is `usb-storage` behind the hub, unpartitioned FATX with 4096-byte sectors |
+| IDE: DVD (ATAPI) + HDD (ATA) | QEMU `hw/ide/{core,atapi,dma}.c` | Async host I/O; XISO/XGD mapping in Rust (raw XGD1 adds 0x18300000 to guest reads); ATA SECURITY UNLOCK; ATAPI MODE SENSE page 0x3E fails as in xemu; HDD backing supports imported qcow2 or raw chunk store (§4.6) |
+| USB OHCI + XID gamepad + MU | QEMU `hcd-ohci.c`, `dev-hub.c`, `dev-storage.c`, `xid.c`, `xid-gamepad.c` | 4 ports; controller internal USB hub; interrupt URBs at 4 ms SOF cadence; XMU is `usb-storage` behind the hub, unpartitioned FATX (4096-byte FATX sectors over 512-byte USB blocks). Fixed hub topology (inventory §9.1) |
 | SMBus: SMC, EEPROM, temp, encoders, clock | `amd_smbus.c`, `smbus_*.c`, `eeprom_generation.c` | EEPROM generation gives settings/AV pack |
-| Super-I/O (serial) | `lpc47m157.c` (316) | Kernel `DbgPrint`/nxdk debug output → inspector |
-| ACPI / power | `acpi_xbox.c` | Power button = reset/power UI |
+| Super-I/O (serial) | `lpc47m157.c` (316) | Not instantiated by default in xemu; retail-derived kernels print nothing. Used by our own UART test program → inspector |
+| ACPI / power | `acpi_xbox.c` | Power button = reset/power UI. PM timer 3.375 MHz |
+| RTC, DMA controller | QEMU `mc146818rtc.c`, `i8257.c` | RTC at 0x70 (IRQ 8, pre-seeded CMOS); 8237 |
 | APU + AC97 codec I/F | `mcpx/apu/{vp.c, gp_ep.c, dsp/*}`, `mcpx/aci.c` | see §4.4 |
 | NIC | `mcpx/nvnet/nvnet.c` (1,093) | Stub with link-down in v1; port later |
 | Chihiro | `chihiro*.c` | not ported |
@@ -199,26 +201,32 @@ the machine worker, not in shared memory.
   xemu's `renderer.h` — so a null renderer (Phase 1) and the WebGPU backend (Phase 2) are
   interchangeable, and so command streams can be diffed against xemu's (§7).
 - **Shaders:** xemu's GLSL generators (`pgraph/glsl/`: `vsh.c`, `vsh-ff.c`, `vsh-prog.c`,
-  `psh.c`, `geom.c` ≈ 4,400 lines) are ported *verbatim* to Rust string builders. GLSL →
+  `psh.c`; with `geom.c` ≈ 4,400 lines) are ported to Rust string builders, with the Spike C
+  source rewrites built in. `geom.c` is not ported: WebGPU has no geometry stage and xemu
+  uses one for every non-point primitive (matrix §3, gate G-GEOM). GLSL →
   SPIR-V with **glslang** compiled to WASM (xemu already vendors it for Vulkan), then
   SPIR-V → WGSL with **naga** (pure Rust) in a compile worker, cached in IndexedDB per
-  title. This keeps our shaders byte-for-byte xemu's logic instead of re-deriving 1,800
-  lines of register-combiner GLSL in a new syntax. Fallback if Spike C fails: port the
-  emitters to WGSL directly (more work, same fidelity).
+  title. This keeps our shaders close to xemu's logic instead of re-deriving 1,800 lines of
+  register-combiner GLSL in a new syntax. WGSL may assume no NaN/Inf and has no `precise`,
+  so those paths need executed differential tests. Fallback if rendered output does not
+  match xemu: port the emitters to WGSL directly.
 - **Backend (TypeScript, renderer worker):** modelled on xemu's `pgraph/vk/` backend
   (`renderer.c`, `draw.c` 2,197, `surface.c` 1,776, `texture.c` 1,587,
   `surface-compute.c` 605, `display.c` 1,095): render-pass and pipeline management with
   `createRenderPipelineAsync` and a disk cache, vertex uploads via a staging pool from the
-  shared guest memory, textures straight from guest RAM as `bc1/bc2/bc3` (DXT1/3/5 are
-  linear on Xbox — the forza-explorer work already confirmed this), swizzled/palette/YUV
+  shared guest memory, DXT textures decoded to RGBA8 as xemu does (native `bc1/bc2/bc3` is a
+  later optimisation, compared against that decoder; it cannot express border textures),
+  swizzled/palette/YUV
   formats converted by compute shaders or on the CPU, depth/stencil surface formats,
   blending, scissors, and flip → present.
-- **Known WebGPU gaps** (each gets a strategy in the Phase 0 matrix): point size / point
-  sprites (no `gl_PointSize` → instanced-quad expansion), thick lines (xemu's Vulkan
-  backend sets a dynamic line width; WebGPU has none → quad expansion or 1 px), user
-  clip planes (fragment discard with vertex-computed distances), logic ops on float
-  targets, separate front/back stencil reference values, "dest color" register-combiner
-  inputs (needs the framebuffer as a texture), MSAA layouts, depth/shadow textures.
+- **Known WebGPU gaps** (strategies in `plans/research/nv2a-webgpu-matrix.md`): no geometry
+  shader (the largest: depth/W, flat shading, quads, fill modes); occlusion queries give no
+  pixel counts; WGSL NaN/Inf and `precise`; no clamp-to-border or sampler LOD bias; no packed
+  16-bit render targets; depth copy restrictions; no logic ops; no fans, quads or loops;
+  8 vertex buffers; point size (xemu uses native `gl_PointSize`, so quad expansion is new
+  code). **Not gaps:** NV2A clipping is a pixel-shader discard texture mode; anti-aliasing is
+  supersampled surfaces, not MSAA; one stencil reference suffices; combiners have no
+  destination-colour input; line width only scales with xemu's upscale factor.
 - **Display:** 480i/p as rendered, 720p/1080i when the EEPROM/AV-pack request it; optional
   scanline/CRT filter and 4:3 / 16:9 framing in the shell.
 
@@ -238,7 +246,8 @@ resync is recorded for the performance overlay.
 XID gamepad over the emulated OHCI controller, fed by the Gamepad API (standard mapping)
 and a keyboard map; four ports; rumble through `GamepadHapticActuator` where the browser
 supports it (Chrome does). Memory units are `usb-storage` devices on each controller's
-internal USB hub, backed by unpartitioned FATX images with 4096-byte sectors.
+internal USB hub, backed by unpartitioned FATX images (4096-byte FATX sectors; the USB
+device reports 512-byte blocks).
 
 ### 4.6 Storage and files
 
@@ -246,8 +255,8 @@ internal USB hub, backed by unpartitioned FATX images with 4096-byte sectors.
 |---|---|---|
 | Disc images | User's files via File System Access API (handles persisted in IndexedDB; `<input type=file>` fallback) | Never loaded whole; `File.slice()` random reads with an LBA read-ahead cache. XISO vs raw XGD detected by the volume-descriptor scan already proven in `forza-explorer/extractor/fm1/xdvdfs.py` (re-implemented in Rust). |
 | ROMs (boot ROM + BIOS) | Picked by the user (the workspace already has `Xbox-Emulator-Files/mcpx/mcpx_1.0.bin` 512 B and `bios/Complex_4627.bin` 1 MiB), copied into OPFS | Validate with xemu; gitignored; never committed. |
-| HDD | OPFS chunked sparse raw image (8 GB default; unwritten chunks read as zero) | Import existing `Xbox-Emulator-Files/hdd/xbox_hdd.qcow2` (8 GiB virtual qcow2) via a browser-side qcow2 reader or pre-convert offline with `qemu-img`; request persistent storage and check quota. If a blank image is needed, create partitions + FATX in Rust — xemu itself does not format the HDD at first boot (its prebuilt image was generated out-of-tree with pyfatx from `xemu-dashboard`). Import/export saves. Note: the prebuilt image's `xboxdash.xbe` is xemu's open-source dashboard, not Microsoft's. |
-| Memory units | OPFS | Unpartitioned FATX images with 4096-byte sectors, exposed as `usb-storage` behind the controller USB hub; format/init in Rust. |
+| HDD | One OPFS file of appended chunks plus a chunk map (8 GB virtual; unwritten chunks read as zero; a truncated 8 GiB file is charged in full) | Import existing `Xbox-Emulator-Files/hdd/xbox_hdd.qcow2` (8 GiB virtual qcow2) via a browser-side qcow2 reader or pre-convert offline with `qemu-img`; request persistent storage and check quota. If a blank image is needed, create partitions + FATX in Rust — xemu itself does not format the HDD at first boot (its prebuilt image was generated out-of-tree with pyfatx from `xemu-dashboard`). Cluster size varies by partition, so read it from each superblock. Import/export saves. Note: the prebuilt image's `xboxdash.xbe` is xemu's open-source dashboard, not Microsoft's. |
+| Memory units | OPFS | Unpartitioned FATX images with 4096-byte FATX sectors, exposed as `usb-storage` (512-byte blocks) behind the controller USB hub; format/init in Rust. The sector figure rests on a public report, not yet tested. |
 | EEPROM | OPFS blob | Generated like xemu's `eeprom_generation.c`; edited by the settings UI (region, video modes, language, AV pack). |
 | Settings, shader cache, JIT cache | IndexedDB / OPFS | Save states (post-v1) will use the same stores per §4.9. |
 
@@ -269,7 +278,7 @@ dashboard/HDD: errors 5, 7, 13, 16, 21 …) get a plain-language caption from th
 
 ### 4.8 Debugger / inspector
 
-**Phase 1 baseline:** serial/`DbgPrint` log, MMIO trace with unhandled-register report,
+**Phase 1 baseline:** serial log (our UART program), hardware-access trace, MMIO trace with unhandled-register report,
 register/memory viewer, crash dumps at bad jumps/unhandled MMIO. **Phase 5 full inspector:**
 instruction trace, live pushbuffer and the generated shader for each draw, texture viewer,
 frame advance, performance overlay (guest MIPS, JIT coverage, GPU frame time). Besides
@@ -299,7 +308,7 @@ workers or devices:
 
 ## 5. Fidelity checklist
 
-Boot sequence (1BL in real mode, 2BL, kernel init, animation) · dashboard from HDD dump ·
+Boot sequence (reset in the MCPX overlay, 1BL, 2BL, kernel init, animation) · dashboard from HDD dump ·
 console error screens · XDVDFS from plain XISO and raw XGD · FATX on HDD/MU with real save
 layouts · EEPROM settings incl. AV pack, HDTV modes, PAL/NTSC, widescreen, language · DVD
 tray (eject, media-change notification, multi-disc) · 4 controller ports with XID reports,
@@ -392,8 +401,8 @@ gate). A FATX game save survives a page reload; 25 named tests pass: the 17 nxdk
 
 ### Phase 4 — Most games (compatibility and completeness)
 Compatibility runs over the corpus (Forza, any additional retail ISOs supplied, and nxdk) with fixes in fidelity order · remaining NV2A
-features (MSAA, cube/3D textures, depth textures, point sprites, thick lines, clip
-planes, logic ops, two-sided stencil, border colour, anisotropic) · Microsoft dashboard
+features (supersampled anti-aliasing modes, cube/3D textures, depth textures, point sprites, clip-plane
+texture mode, logic ops, occlusion counts, border colour, anisotropic) · Microsoft dashboard
 from an HDD dump (optional, if supplied; open-source dashboard already covered in Phase 1) ·
 video modes · EEPROM settings UI · multi-disc swap · NIC link state · performance passes
 toward the v1 real-time target.
@@ -423,7 +432,7 @@ tests) · any deferred Safari/Firefox polish beyond the single-worker fallback.
   per instruction class; known pitfall: QEMU/Unicorn leave some flags undefined — the
   harness masks those.
 - **Devices:** unit tests against recorded xemu behaviour (ATAPI responses, qcow2 import,
-  FATX HDD/MU including 4096-byte-sector XMU, SMBus/EEPROM, OHCI hub/enumeration);
+  FATX HDD/MU including the 4096-byte-FATX-sector XMU, SMBus/EEPROM, OHCI hub/enumeration);
   scheduler/event-order tests (pending I/O completes on a later slice only);
   state-serialization checks for the §4.9 constraints (full save-state round-trip tests
   arrive with the post-v1 feature).
@@ -449,11 +458,12 @@ tests) · any deferred Safari/Firefox polish beyond the single-worker fallback.
 | CPU boot modes and exceptions (real mode, precise faults, SMC/TLB invalidation) | High | Real-mode reset/1BL tests and Unicorn differential suite before kernel bring-up; interpreter correctness reference first; device/DMA writers all bump page versions. |
 | Async host I/O and worker event loop stalls | Medium | Slice-and-yield contract measured in Spikes A/B; OPFS sync handles for HDD; disc via async `File.slice()`; never block machine worker on JS promises; readback-atomics protocol tested. |
 | xemu port is large (~50k lines of C) | High | Phase order puts the smallest path to a boot first; every device is independent; the renderer seam allows a null renderer early; re-estimate after Phase 0. |
-| WebGPU lacks features xemu's Vulkan path uses | Medium | Feature matrix in Phase 0; per-feature shader/geometry workarounds; measure on real titles before polishing. |
+| WebGPU lacks features xemu's Vulkan path uses | Medium | Feature matrix (done); per-feature workarounds; measure on real titles before polishing. |
+| No WebGPU geometry stage | High | Gate G-GEOM before renderer work; main risk is depth invariance for EQUAL multipass. |
 | GLSL→WGSL bridge (glslang + naga) hits unsupported constructs | Medium | Spike C before depending on it; fallback is a direct WGSL port of the generators. |
 | Save states span workers/GPU/HDD (post-v1) | Medium | Out of v1 gates; serializable state and quiescence contract enforced from Phase 1; renderer rebuilds caches from logical state; round-trip tests before the post-v1 feature ships. |
-| Storage assets don't match app assumptions (qcow2 HDD, xemu-dashboard vs MS dashboard, 4096-byte XMU) | Low | qcow2 import path in Phase 1; open-source dashboard for boot tests; XMU modeled as usb-storage behind hub; MS dashboard explicitly a user-supplied dump. |
-| The real kernel stresses untested corners at boot (IDE identify strings, USB enumeration, EEPROM checksum) | Medium | Port xemu exactly; serial/`DbgPrint` output and MMIO traces; compare against xemu's boot trace; Phase 1 sub-milestones. |
+| Storage assets don't match app assumptions (qcow2 HDD, xemu-dashboard vs MS dashboard, XMU sector/block sizes) | Low | qcow2 import path in Phase 1; open-source dashboard for boot tests; XMU modeled as usb-storage behind hub; MS dashboard explicitly a user-supplied dump. |
+| The real kernel stresses untested corners at boot (IDE identify strings, USB enumeration, EEPROM checksum) | Medium | Port xemu exactly; hardware-access and MMIO traces; compare against xemu's boot trace; Phase 1 sub-milestones. |
 | Cross-origin isolation not available when hosted plainly | Low (Chrome-first) | Dev server and static-host configs ship headers from Phase 0; single-worker fallback later. |
 | Scope creep toward "everything" | Medium | Phased gates; non-goals listed; compatibility list makes progress measurable. |
 | Legal | Low | GPL-2.0 compliance; ROMs/ISOs/dumps user-supplied and never committed; same policy as forza-explorer. |
@@ -553,15 +563,17 @@ Rings:
 0x0000_0000 … 0x03FF_FFFF  guest RAM (64 MB)            — linear offset 0 in WASM memory
 0x8000_0000 …              kernel virtual space (mapped by guest page tables)
 0xFD00_0000 …              NV2A MMIO                   — page-attr = MMIO → slow path
-0xFE80_0000 / 0xFED0_0000 … MCPX: APU/ACI, OHCI, NIC   — exact bases copied from xemu
-0xFF00_0000 …              flash (BIOS) + 1BL at top
-port I/O                   PIC 0x20/0xA0, PIT 0x40, IDE 0x1F0/0x170, serial, SMBus, PCI 0xCF8
+0xFEC0_0000 ACI · 0xFEF0_0000 NIC · APU, OHCI          — guest-programmed PCI BARs
+0xFF00_0000 …              flash (BIOS, mirrored); MCPX overlay at the top of 4 GiB
+port I/O                   PIC 0x20/0xA0, PIT 0x40, RTC 0x70, IDE 0x1F0/0x170, serial, PCI 0xCF8
+guest-assigned I/O         SMBus 0xC000, ACPI 0x8000, NIC 0xE000, IDE bus master 0xFF60
 ```
 
 WASM memory also holds the page-attribute table, software-TLB entries (guest linear
 page → physical/host offset + permissions), per-physical-page code version counters,
-rings and state blocks. Exact MMIO bases, IRQ numbers and reset state are copied from
-`hw/xbox/xbox.c` in Phase 1 and documented in the Phase 0 hardware inventory.
+rings and state blocks. BARs and IRQ routing are programmed by the guest, so implement the
+mechanisms; observed values and reset state are in `plans/research/hardware-inventory.md`,
+which also lists where xemu differs from real hardware (§13 #11).
 
 ## Appendix C — Phase 0 research deliverables (written, with acceptance criteria)
 

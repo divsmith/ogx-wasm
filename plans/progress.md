@@ -133,3 +133,11 @@ Every entry records the milestone, commit hash, commands run, and raw results.
 - Verification before close (commit `737f313`): `cargo check --workspace` ok; `npm test` 4/4;
   `tsc --noEmit` ok; `validate_assets.py` PASS; `unicorn_smoke.py` PASS; both xemu patches apply
   to a clean checkout of `aebf218`.
+
+## 2026-12-30 — Research corrections folded into the plan (rev 5)
+
+- Sources: `nv2a-webgpu-matrix.md` §1 (C1–C10), `hardware-inventory.md` §13, plus the storage
+  findings (XMU block size, cluster size, XGD1 offset, ATA unlock, MODE SENSE 0x3E, chunked HDD).
+- `verified-facts.md` gets a new §6 of corrections; its original text is unchanged.
+- Appendix C acceptance criteria are left as originally written. §10 size estimate not revised.
+- Documents only; nothing built or run.
