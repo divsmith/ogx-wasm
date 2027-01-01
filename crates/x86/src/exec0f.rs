@@ -230,14 +230,8 @@ impl Cpu {
                 }
             }
             // MMX and SSE.
-            0x10..=0x17 | 0x28..=0x2F | 0x50..=0x7F | 0xC2..=0xC6 | 0xD0..=0xFE => {
-                let prefix = match i.rep {
-                    0 if i.op32 == self.segs[CS].big() => "",
-                    0 => "66 ",
-                    0xF2 => "f2 ",
-                    _ => "f3 ",
-                };
-                return Err(Fault::Unimpl(format!("MMX/SSE opcode {prefix}0f {op:02x}")));
+            0x10..=0x17 | 0x28..=0x2F | 0x50..=0x7F | 0xC2 | 0xC4..=0xC6 | 0xD0..=0xFE => {
+                self.simd(bus, &i, op)?
             }
             _ => return Err(ud()),
         }
@@ -467,7 +461,7 @@ impl Cpu {
                 }
                 if m.reg == 2 {
                     let val = self.read_mem(bus, s, off, 4)?;
-                    if val & !0xFFBF != 0 {
+                    if val & !MXCSR_MASK != 0 {
                         return Err(gp(0));
                     }
                     self.mxcsr = val;
@@ -476,11 +470,7 @@ impl Cpu {
                 }
                 Ok(())
             }
-            0 | 1 => Err(Fault::Unimpl(format!(
-                "{} (0f ae /{})",
-                ["FXSAVE", "FXRSTOR"][m.reg as usize],
-                m.reg
-            ))),
+            0 | 1 => self.fxsave(bus, i, (s, off), m.reg == 1),
             7 => Ok(()), // CLFLUSH
             _ => Err(ud()),
         }

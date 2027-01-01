@@ -3,8 +3,8 @@
 
   python3 tools/trace/capture.py --run-dir artifacts/trace/run1
 
-Writes <run-dir>/raw.log ("<op> <addr> <size> <value> <linear pc>"). No DVD, no
-Super-I/O (xemu's default machine). Asset isolation is that of
+Writes <run-dir>/raw.log ("<op> <addr> <size> <value> <linear pc>"). No disc unless
+--dvd is given; no Super-I/O (xemu's default machine). Asset isolation is that of
 tools/oracles/run_xemu.py: copies only, and only the started process is stopped.
 """
 from __future__ import annotations
@@ -32,6 +32,8 @@ def main() -> int:
     ap.add_argument("--seconds", type=float, default=4.0)
     ap.add_argument("--limit", type=int, default=3_000_000, help="max raw lines")
     ap.add_argument("--eeprom", type=Path, help="start from this EEPROM image")
+    ap.add_argument("--dvd", type=Path, help="XISO to insert (never written)")
+    ap.add_argument("--gamepad", action="store_true", help="keyboard gamepad in port 1")
     ap.add_argument("--ops-trace", action="store_true",
                     help="also write QEMU memory_region_ops_* events to <run-dir>/ops.log")
     args = ap.parse_args()
@@ -48,11 +50,15 @@ def main() -> int:
 
     files = {"bootrom_path": run / "mcpx.bin", "flashrom_path": run / "bios.bin",
              "hdd_path": run / "hdd.qcow2", "eeprom_path": eeprom}
+    if args.dvd:
+        files["dvd_path"] = args.dvd.resolve()
+    pad = ("[input.bindings]\nport1_driver = 'usb-xbox-gamepad'\nport1 = 'keyboard'\n"
+           if args.gamepad else "")
     config = run / "xemu.toml"
     config.write_text(
         "[general]\nshow_welcome = false\n"
         "[general.updates]\ncheck = false\n"
-        "[perf]\ncache_shaders = false\n"
+        "[perf]\ncache_shaders = false\n" + pad +
         "[sys.files]\n" + "".join(f"{k} = {toml_str(str(v))}\n" for k, v in files.items()))
 
     sockdir = tempfile.mkdtemp(prefix="xt")

@@ -463,10 +463,8 @@ fn sysenter_sysexit() {
 #[test]
 fn unimplemented_is_reported_without_side_effects() {
     for code in [
-        &[0xD9, 0x05, 0, 0, 0, 0][..],
-        &[0x0F, 0x57, 0xC0],
-        &[0x0F, 0x77],
-        &[0x0F, 0xAE, 0x05, 0, 0, 0, 0],
+        &[0x0F, 0x33][..],         // RDPMC
+        &[0x66, 0x0F, 0xEF, 0xC0], // SSE2 PXOR
     ] {
         let (mut cpu, mut m) = protected(code);
         let exit = cpu.run(&mut m, 10);

@@ -5,6 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "xbox-emu nv2a crate (Phase 0 scaffold; implementation begins in Phase 1)"
+description = "xbox-emu NV2A GPU: registers, command FIFO and a null renderer"
 
 [dependencies]

@@ -2,6 +2,7 @@
 """Compare a hardware access trace with the xemu reference.
 
   compare.py REFERENCE OURS [--strict] [--until N]
+  compare.py REFERENCE OURS --by-device        # each device's own sequence
   compare.py REFERENCE --dump [FIRST LAST]     # decoded listing
   compare.py REFERENCE --milestones            # needs REFERENCE.pc
 
@@ -33,7 +34,9 @@ def load(path):
                 assert op in ("ir", "ow", "mr", "mw") and size in (1, 2, 4)
             except (IndexError, ValueError, AssertionError):
                 sys.exit(f"{path}:{n}: bad line: {line.rstrip()!r}")
-            out.append(Acc(n, op, addr, size, val))
+            # NV2A instance memory is plain RAM in xemu, so its traces omit it.
+            if not (op[0] == "m" and 0xFD700000 <= addr < 0xFD800000):
+                out.append(Acc(n, op, addr, size, val))
     return out
 
 
@@ -212,6 +215,69 @@ def compare(ref, ours, strict, until):
     return matched, i, j, used, i >= end
 
 
+def device(a):
+    """The stream an access belongs to, or None for the PIC, whose accesses
+    follow interrupt timing."""
+    p = a.addr
+    if a.op[0] == "m":
+        for base, size, name in ((0xFD000000, 0x1000000, "NV2A"), (0xFE800000, 0x80000, "APU"),
+                                 (0xFEC00000, 0x1000, "AC97"), (0xFED00000, 0x1000, "OHCI0"),
+                                 (0xFED08000, 0x1000, "OHCI1"), (0xFEF00000, 0x400, "NIC")):
+            if base <= p < base + size:
+                return name
+        return "other MMIO"
+    if p in (0x20, 0x21, 0xA0, 0xA1, 0x4D0, 0x4D1):
+        return None
+    for lo, hi, name in ((0xCF8, 0xCFF, "PCI config"), (0xC000, 0xC00F, "SMBus"),
+                         (0x1F0, 0x1F7, "IDE"), (0x3F6, 0x3F6, "IDE"), (0xFF60, 0xFF6F, "IDE"),
+                         (0x8000, 0x80FF, "ACPI"), (0x70, 0x73, "RTC")):
+        if lo <= p <= hi:
+            return name
+    return "other ports"
+
+
+def by_device(ref, ours, args):
+    """Compare each device's accesses on their own: devices driven by separate
+    threads and interrupts interleave differently when host latency differs."""
+    def split(t):
+        d = collections.defaultdict(list)
+        for a in t:
+            d[device(a)].append(a)
+        return d
+
+    if args.until is not None:
+        ref = [a for a in ref if a.line <= args.until]
+    r, o = split(ref), split(ours)
+    ok = True
+    for name in sorted((set(r) | set(o)) - {None}):
+        a, b = r[name], o[name]
+        matched, i, j, _, _ = compare(a, b, args.strict, None)
+        if i >= len(a):
+            state = "match"
+        elif j >= len(b):
+            state = f"ours ends early; reference next is line {a[i].line}"
+        else:
+            state = f"diverges at reference line {a[i].line}, our line {b[j].line}"
+        ok &= i >= len(a)
+        print(f"{name:12s} reference {len(a):6d}  ours {len(b):6d}  matched {matched:6d}  {state}")
+        if i < len(a):
+            # Different order is expected between threads; different accesses are not.
+            for label, t, u in (("only in reference", a, b), ("only in ours", b, a)):
+                seen = {(x.op, x.addr, x.size, x.val) for x in u}
+                missing = collections.Counter(
+                    fmt(x) for x in t if (x.op, x.addr, x.size, x.val) not in seen)
+                total = sum(missing.values())
+                print(f"  {label}: {total} accesses, {len(missing)} distinct")
+                for text, n in missing.most_common(args.context * 2):
+                    print(f"      {n:6d} x {text}")
+        if i < len(a) and args.context and args.order:
+            for label, t, k in (("reference", a, i), ("ours", b, j)):
+                if t:
+                    show(label, t, decode_all(t), min(k, len(t) - 1), args.context)
+    print("RESULT: " + ("every device's sequence matches" if ok else "differences above"))
+    return 0 if ok else 1
+
+
 def show(label, t, dec, at, context):
     print(f"  {label}:")
     for k in range(max(0, at - context), min(len(t), at + context + 1)):
@@ -272,6 +338,10 @@ def main() -> int:
     ap.add_argument("reference")
     ap.add_argument("ours", nargs="?")
     ap.add_argument("--strict", action="store_true", help="no tolerances")
+    ap.add_argument("--by-device", action="store_true",
+                    help="compare each device's own sequence, ignoring how devices interleave")
+    ap.add_argument("--order", action="store_true",
+                    help="with --by-device, also show where each order first differs")
     ap.add_argument("--until", type=int, help="stop after this reference line")
     ap.add_argument("--context", type=int, default=8)
     ap.add_argument("--dump", nargs="*", type=int, metavar="LINE")
@@ -292,6 +362,8 @@ def main() -> int:
         ap.error("OURS is required")
 
     ours = load(args.ours)
+    if args.by_device:
+        return by_device(ref, ours, args)
     matched, i, j, used, ok = compare(ref, ours, args.strict, args.until)
     print(f"reference: {args.reference} ({len(ref)} accesses)")
     print(f"ours:      {args.ours} ({len(ours)} accesses)")

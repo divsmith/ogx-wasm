@@ -131,3 +131,23 @@ Phase 1b disc layer and measure guest-visible latency there. **Decision: pending
 includes them, plus empty encoder, temperature and EEPROM devices. EEPROM generation stays in 1b.
 "Reached 1BL and 2BL" is read as: strict trace match through the last 2BL access.
 
+## 2026-12-31 — 1b: "USB enumeration" is done by the title, not the kernel (lead's reading)
+
+Evidence: in xemu's traces the kernel never touches the OHCI registers. The no-disc run has no
+OHCI access at all; in the disc run they begin at line 60,129, at program counters inside the
+title (XAPI), after the kernel has launched it. So "kernel init reaches storage/USB enumeration"
+cannot be met by kernel init alone. It is read as: kernel init reaches storage, and the launched
+title enumerates USB. The plan's wording is left as written.
+
+## 2026-12-31 — 1b: virtual time per instruction (lead's choice)
+
+`xbox-boot --cpi N` sets how many 733 MHz cycles an instruction takes (default 1). Boot runs that
+must pass the dashboard use 4, because the title launches about 9 s into virtual time. The value is
+not calibrated against hardware.
+
+## 2026-12-31 — G-E: read-ahead cache added; the gate stays FAILED
+
+The cache (`crates/xbox/src/readahead.rs`) serves about 90 % of disc reads during the Forza boot
+without waiting. Reads that do wait still take the full host latency, so with Spike E's 7 ms p95
+the guest sees a p95 of 6.8 ms, above the 5 ms gate. These figures use a modelled host latency in
+the native runner. Measuring with real browser reads is still open.

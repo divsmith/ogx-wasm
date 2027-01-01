@@ -1,24 +1,38 @@
 //! The Xbox machine: memory map, MCPX ROM overlay, PCI and the devices the
 //! boot path touches. Implements [`xbox_x86::Bus`].
 
-mod nv2a;
+mod acpi;
+pub mod disk;
+pub mod eeprom;
+mod ide;
+mod ohci;
 mod pci;
 mod pic;
 mod pit;
+mod ram;
+pub mod readahead;
+mod rtc;
 mod serial;
 mod smbus;
+mod usb;
 
 use std::collections::BTreeMap;
 use std::io::Write;
 
+pub use ide::{DVD, HDD, IoOp, IoRequest};
 use pci::{Device, Pci, Space};
+pub use usb::GamepadState;
 use xbox_x86::Bus;
 
 pub const RAM_SIZE: u32 = 64 * 1024 * 1024;
 pub const MCPX_SIZE: usize = 512;
 const FLASH_BASE: u32 = 0xff00_0000;
 const TSC_HZ: u64 = 733_333_333;
-const PM_TIMER_HZ: u64 = 3_375_000;
+/// Port of the internal USB hub for each player, in the order of the sockets.
+const PLAYER_PORTS: [usize; 4] = [2, 3, 0, 1];
+/// PIC lines this file drives from level sources: not the PIT (0), the cascade
+/// (2) or the IDE channel (14), which have their own paths.
+const ROUTED_IRQS: u16 = 0xbffa;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum RomError {
@@ -41,7 +55,7 @@ impl std::fmt::Display for RomError {
 }
 
 pub struct Machine {
-    ram: Vec<u8>,
+    ram: ram::Ram,
     flash: Vec<u8>,
     /// Writable copy of the flash with the MCPX ROM over its last 512 bytes.
     overlay: Vec<u8>,
@@ -52,15 +66,20 @@ pub struct Machine {
     pit: pit::Pit,
     smbus: smbus::Smbus,
     serial: serial::SuperIo,
-    nv2a: nv2a::Nv2a,
-    pm: [u8; 256],
-    field_pin: u8,
-    cmos: [u8; 256],
-    cmos_index: u8,
+    nv2a: xbox_nv2a::Nv2a,
+    acpi: acpi::Acpi,
+    rtc: rtc::Rtc,
+    ide: ide::Ide,
+    apu: xbox_apu::Apu,
+    aci: xbox_apu::Ac97,
+    usb: [ohci::Ohci; 2],
+    /// Levels last driven onto the PIC by `sync_irqs`.
+    irq_levels: u16,
     system_control_a: u8,
     now_ns: u64,
     /// Optional sink for one line per port or MMIO access.
     trace: Option<Box<dyn Write>>,
+    traced: u64,
     /// Accesses no device claimed, as (op, address) -> count.
     pub unhandled: BTreeMap<(&'static str, u32), u64>,
 }
@@ -76,18 +95,10 @@ impl Machine {
         let mut overlay = bios.to_vec();
         let at = overlay.len() - MCPX_SIZE;
         overlay[at..].copy_from_slice(mcpx);
-        let mut cmos = [0u8; 256];
-        for (i, b) in cmos.iter_mut().enumerate() {
-            if (0x10..0x70).contains(&i) || i >= 0x80 {
-                *b = if i & 1 == 0 { 0x55 } else { 0xaa };
-            }
-        }
-        cmos[0x0a] = 0x26;
-        cmos[0x0b] = 0x02;
-        cmos[0x0d] = 0x80;
-        cmos[0x7f] = 0x20;
+        let mut usb = [ohci::Ohci::new(), ohci::Ohci::new()];
+        usb[0].attach(0, usb::Device::hub(4));
         Ok(Machine {
-            ram: vec![0; RAM_SIZE as usize],
+            ram: ram::Ram::new(RAM_SIZE),
             flash: bios.to_vec(),
             overlay,
             overlay_enabled: true,
@@ -98,13 +109,17 @@ impl Machine {
             smbus: Default::default(),
             serial: Default::default(),
             nv2a: Default::default(),
-            pm: [0; 256],
-            field_pin: 0,
-            cmos,
-            cmos_index: 0,
+            acpi: Default::default(),
+            rtc: rtc::Rtc::new(0),
+            ide: Default::default(),
+            apu: Default::default(),
+            aci: Default::default(),
+            usb,
+            irq_levels: 0,
             system_control_a: 0,
             now_ns: 0,
             trace: None,
+            traced: 0,
             unhandled: BTreeMap::new(),
         })
     }
@@ -117,8 +132,17 @@ impl Machine {
         self.trace.as_mut().map_or(Ok(()), |t| t.flush())
     }
 
+    pub fn nv2a(&self) -> &xbox_nv2a::Nv2a {
+        &self.nv2a
+    }
+
+    /// Accesses written to the trace sink so far.
+    pub fn traced(&self) -> u64 {
+        self.traced
+    }
+
     pub fn ram(&self) -> &[u8] {
-        &self.ram
+        &self.ram.bytes
     }
 
     pub fn mcpx_disabled(&self) -> bool {
@@ -144,10 +168,152 @@ impl Machine {
             self.pic.set_irq(0, false);
             self.pic.set_irq(0, true);
         }
+        self.ide.poll();
+        self.apu.advance(self.now_ns, &mut self.ram);
+        self.aci.advance(self.now_ns, &self.ram);
+        if self.nv2a.advance(self.now_ns, &mut self.ram) {
+            self.smbus.vblank();
+        }
+        for usb in &mut self.usb {
+            usb.advance(self.now_ns, &mut self.ram);
+        }
+        self.sync_irqs();
+    }
+
+    /// Plug in or remove the gamepad of a player (0 to 3).
+    pub fn connect_gamepad(&mut self, player: usize, connected: bool) {
+        // A gamepad sits on port 1 of the hub inside the controller.
+        let device = connected.then(|| {
+            let mut hub = usb::Device::hub(3);
+            hub.plug(0, Some(usb::Device::gamepad()));
+            hub
+        });
+        let (Some(&port), Some(root)) = (PLAYER_PORTS.get(player), self.usb[0].device(0)) else {
+            return;
+        };
+        if root.plug(port, device) {
+            self.usb[0].wake(0);
+        }
+        self.sync_irqs();
+    }
+
+    fn gamepad(&mut self, player: usize) -> Option<&mut usb::Device> {
+        let port = *PLAYER_PORTS.get(player)?;
+        self.usb[0].device(0)?.child(port)?.child(0)
+    }
+
+    pub fn set_gamepad(&mut self, player: usize, input: GamepadState) {
+        if let Some(g) = self.gamepad(player) {
+            g.set_input(input);
+        }
+    }
+
+    /// Left and right motor strength of a player's gamepad.
+    pub fn rumble(&mut self, player: usize) -> [u16; 2] {
+        self.gamepad(player).map_or([0; 2], |g| g.rumble())
+    }
+
+    /// Set the wall clock, in seconds since 1970, for virtual time zero.
+    pub fn set_wall_clock(&mut self, unix_time: i64) {
+        self.rtc.set_base(unix_time);
+    }
+
+    pub fn eeprom(&self) -> &[u8; eeprom::SIZE] {
+        self.smbus.eeprom()
+    }
+
+    pub fn set_eeprom(&mut self, image: &[u8; eeprom::SIZE]) {
+        self.smbus.set_eeprom(image);
+    }
+
+    pub fn attach_hdd(&mut self, bytes: u64) {
+        self.ide.attach_hdd(bytes);
+    }
+
+    pub fn insert_disc(&mut self, bytes: u64) {
+        self.ide.insert_disc(bytes);
+        self.smbus.insert_disc();
+    }
+
+    /// Storage work queued since the last call. Finish each request with
+    /// [`Machine::io_complete`], between CPU slices.
+    pub fn take_io_requests(&mut self) -> Vec<IoRequest> {
+        self.ide.take_requests()
+    }
+
+    /// Finish a request: read data, an empty vector for other operations, or an
+    /// error. Requests the guest has since cancelled are ignored.
+    pub fn io_complete(&mut self, id: u32, result: Result<Vec<u8>, ()>) {
+        self.ide.complete(id, result, &mut self.ram);
+        self.sync_irqs();
+    }
+
+    /// Drive the PIC from the devices' current interrupt levels through the
+    /// routing the guest programmed into the LPC bridge.
+    fn sync_irqs(&mut self) {
+        let lpc = self.pci.config_of(Device::Lpc);
+        let mut levels = 0u16;
+        let mut drive = |irq: u8, level: bool| {
+            if level && (1..16).contains(&irq) {
+                levels |= 1 << irq;
+            }
+        };
+        drive(lpc[0x64], self.acpi.sci(self.now_ns));
+        drive(lpc[0x65], self.smbus.irq());
+        // Internal PCI devices: a routing nibble each, in the bridge's own order.
+        let slots = u32::from_le_bytes([lpc[0x6c], lpc[0x6d], lpc[0x6e], lpc[0x6f]]);
+        let slot = |n: u32| (slots >> (4 * n) & 15) as u8;
+        drive(slot(0), self.usb[0].irq());
+        drive(slot(1), self.usb[1].irq());
+        drive(slot(3), self.apu.irq());
+        drive(slot(4), self.aci.irq());
+        drive(lpc[0x6a], self.nv2a.irq());
+        levels &= ROUTED_IRQS;
+        let changed = levels ^ self.irq_levels;
+        self.irq_levels = levels;
+        for irq in (0..16).filter(|i| changed >> i & 1 != 0) {
+            self.pic.set_irq(irq, levels >> irq & 1 != 0);
+        }
+        let (level, dropped) = self.ide.take_irq();
+        if dropped {
+            self.pic.set_irq(14, false);
+        }
+        self.pic.set_irq(14, level);
+    }
+
+    /// Ports whose behaviour depends on the access size: the IDE channel and its
+    /// bus-master registers. `None` means the port is handled byte by byte.
+    fn sized_read(&mut self, port: u16, size: u8) -> Option<u32> {
+        match (port, size) {
+            (0x1f0, 2 | 4) => return Some(self.ide.read_data(size.into())),
+            (0x1f0..=0x1f7, 1) => return Some(self.ide.read(port & 7).into()),
+            (0x3f6, 1) => return Some(self.ide.alt_status().into()),
+            _ => {}
+        }
+        match self.pci.decode(Space::Io, port.into())? {
+            (Device::Ide, _, offset) => Some(self.ide.bm_read(offset, size)),
+            _ => None,
+        }
+    }
+
+    fn sized_write(&mut self, port: u16, size: u8, value: u32) -> bool {
+        match (port, size) {
+            (0x1f0, 2 | 4) => self.ide.write_data(size.into(), value, &mut self.ram),
+            (0x1f0..=0x1f7, 1) => self.ide.write(port & 7, value as u8, &mut self.ram),
+            (0x3f6, 1) => self.ide.write_control(value as u8),
+            _ => match self.pci.decode(Space::Io, port.into()) {
+                Some((Device::Ide, _, offset)) => {
+                    self.ide.bm_write(offset, size, value, &mut self.ram);
+                }
+                _ => return false,
+            },
+        }
+        true
     }
 
     fn record(&mut self, op: &str, addr: u32, size: u8, value: u32) {
         if let Some(t) = self.trace.as_mut() {
+            self.traced += 1;
             let value = value & (u32::MAX >> (32 - 8 * u32::from(size)));
             let width = usize::from(size) * 2;
             // A failed write surfaces at flush time.
@@ -172,7 +338,7 @@ impl Machine {
         };
         if let Some(at) = ram_at {
             let at = at as usize;
-            return self.ram.get_mut(at..at + n).map(|s| (s, true));
+            return self.ram.bytes.get_mut(at..at + n).map(|s| (s, true));
         }
         if addr >= FLASH_BASE {
             let overlay_base = 0u32.wrapping_sub(self.overlay.len() as u32);
@@ -192,6 +358,10 @@ impl Machine {
                 let pci = *self.pci.config_of(Device::Nv2a);
                 self.nv2a.read(offset, size, RAM_SIZE, &pci, self.now_ns)
             }
+            Some((Device::Apu, _, offset)) => self.apu.read(offset),
+            Some((Device::Aci, _, offset)) => self.aci.read(offset, size),
+            Some((Device::Usb0, _, offset)) => self.usb[0].read(offset, self.now_ns),
+            Some((Device::Usb1, _, offset)) => self.usb[1].read(offset, self.now_ns),
             _ => {
                 self.unhandled("mr", addr);
                 0
@@ -201,13 +371,14 @@ impl Machine {
 
     fn device_write(&mut self, addr: u32, size: u8, value: u32) {
         match self.pci.decode(Space::Memory, addr) {
-            Some((Device::Nv2a, 0, offset)) => self.nv2a.write(offset, size, value),
+            Some((Device::Nv2a, 0, offset)) => self.nv2a.write(offset, size, value, self.now_ns),
+            Some((Device::Apu, _, offset)) => self.apu.write(offset, value, &mut self.ram),
+            Some((Device::Aci, _, offset)) => self.aci.write(offset, size, value, &self.ram),
+            Some((Device::Usb0, _, offset)) => self.usb[0].write(offset, value, self.now_ns),
+            Some((Device::Usb1, _, offset)) => self.usb[1].write(offset, value, self.now_ns),
             _ => self.unhandled("mw", addr),
         }
-    }
-
-    fn pm_timer(&self) -> u32 {
-        (u128::from(self.now_ns) * u128::from(PM_TIMER_HZ) / 1_000_000_000) as u32
+        self.sync_irqs();
     }
 
     /// One byte of an I/O port, or `None` if nothing decodes it.
@@ -215,8 +386,7 @@ impl Machine {
         Some(match port {
             0x20 | 0x21 | 0xa0 | 0xa1 | 0x4d0 | 0x4d1 => self.pic.read(port),
             0x40..=0x43 | 0x61 => self.pit.read(port, self.now_ns),
-            0x70 | 0x72 => 0xff,
-            0x71 | 0x73 => self.cmos[usize::from(self.cmos_index)],
+            0x70..=0x73 => self.rtc.read(port, self.now_ns),
             0x92 => self.system_control_a,
             _ => {
                 if let Some(v) = self.serial.read(port) {
@@ -224,14 +394,7 @@ impl Machine {
                 }
                 match self.pci.decode(Space::Io, u32::from(port))? {
                     (Device::Smbus, _, offset) => self.smbus.read(offset as u16),
-                    (Device::Lpc, _, offset @ 0x08..=0x0b) => {
-                        self.pm_timer().to_le_bytes()[(offset - 8) as usize]
-                    }
-                    (Device::Lpc, _, 0xc0) => {
-                        self.field_pin ^= 1;
-                        self.field_pin << 5
-                    }
-                    (Device::Lpc, _, offset) => self.pm[offset as usize],
+                    (Device::Lpc, _, offset) => return self.acpi.read(offset, self.now_ns),
                     _ => return None,
                 }
             }
@@ -242,8 +405,7 @@ impl Machine {
         match port {
             0x20 | 0x21 | 0xa0 | 0xa1 | 0x4d0 | 0x4d1 => self.pic.write(port, val),
             0x40..=0x43 | 0x61 => self.pit.write(port, val, self.now_ns),
-            0x70 | 0x72 => self.cmos_index = val & 0x7f | if port == 0x72 { 0x80 } else { 0 },
-            0x71 | 0x73 => self.cmos[usize::from(self.cmos_index)] = val,
+            0x70..=0x73 => self.rtc.write(port, val, self.now_ns),
             0x80 => {} // POST code
             0x92 => self.system_control_a = val,
             0x2e | 0x2f => self.serial.config_write(port, val),
@@ -253,7 +415,9 @@ impl Machine {
                 }
                 match self.pci.decode(Space::Io, u32::from(port)) {
                     Some((Device::Smbus, _, offset)) => self.smbus.write(offset as u16, val),
-                    Some((Device::Lpc, _, offset)) => self.pm[offset as usize] = val,
+                    Some((Device::Lpc, _, offset)) => {
+                        return self.acpi.write(offset, val, self.now_ns);
+                    }
                     _ => return false,
                 }
             }
@@ -263,7 +427,11 @@ impl Machine {
 }
 
 impl Bus for Machine {
+    #[inline]
     fn mem_read(&mut self, paddr: u32, size: u8) -> u32 {
+        if let Some(v) = self.ram.get(paddr, size) {
+            return v;
+        }
         if let Some((bytes, _)) = self.memory(paddr, size) {
             let mut v = [0u8; 4];
             v[..bytes.len()].copy_from_slice(bytes);
@@ -274,7 +442,11 @@ impl Bus for Machine {
         v
     }
 
+    #[inline]
     fn mem_write(&mut self, paddr: u32, size: u8, value: u32) {
+        if self.ram.set(paddr, size, value) {
+            return;
+        }
         if let Some((bytes, writable)) = self.memory(paddr, size) {
             if writable {
                 let n = bytes.len();
@@ -296,6 +468,8 @@ impl Bus for Machine {
             } else {
                 u32::MAX
             }
+        } else if let Some(v) = self.sized_read(port, size) {
+            v
         } else {
             let mut v = 0u32;
             for i in 0..u16::from(size) {
@@ -310,6 +484,7 @@ impl Bus for Machine {
         };
         let v = v & (u32::MAX >> (32 - 8 * u32::from(size)));
         self.record("ir", u32::from(port), size, v);
+        self.sync_irqs();
         v
     }
 
@@ -327,7 +502,7 @@ impl Bus for Machine {
             if device == Some(Device::Lpc) && offset == 0x80 && value & 2 != 0 {
                 self.overlay_enabled = false;
             }
-        } else {
+        } else if !self.sized_write(port, size, value) {
             for i in 0..u16::from(size) {
                 let p = port.wrapping_add(i);
                 if !self.port_write(p, (value >> (8 * i)) as u8) {
@@ -335,6 +510,7 @@ impl Bus for Machine {
                 }
             }
         }
+        self.sync_irqs();
     }
 
     fn tsc(&mut self) -> u64 {

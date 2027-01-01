@@ -175,6 +175,8 @@ impl I8259 {
 
 pub struct Pic {
     chips: [I8259; 2],
+    /// Output to the CPU, which samples it before every instruction.
+    intr: bool,
 }
 
 impl Default for Pic {
@@ -190,14 +192,17 @@ impl Default for Pic {
         };
         Pic {
             chips: [master, slave],
+            intr: false,
         }
     }
 }
 
 impl Pic {
+    /// Bring the outputs up to date; called after every change.
     fn cascade(&mut self) {
         let level = self.chips[1].pending().is_some();
         self.chips[0].set_irq(2, level);
+        self.intr = self.chips[0].pending().is_some();
     }
 
     pub fn set_irq(&mut self, irq: u8, level: bool) {
@@ -226,8 +231,9 @@ impl Pic {
         v
     }
 
+    #[inline]
     pub fn intr(&self) -> bool {
-        self.chips[0].pending().is_some()
+        self.intr
     }
 
     pub fn ack(&mut self) -> u8 {

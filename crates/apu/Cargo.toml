@@ -5,6 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "xbox-emu apu crate (Phase 0 scaffold; implementation begins in Phase 1)"
+description = "xbox-emu audio: MCPX APU front end and voices, AC97 controller"
 
 [dependencies]

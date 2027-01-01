@@ -20,7 +20,7 @@ Phase 0 is closed. **Milestone 1a is met** (entry below); 1b has not started.
 
 Carried forward (details in `decisions.md`):
 
-- Phase 1b: add a disc read-ahead cache and measure guest-visible latency (G-E).
+- G-E: read-ahead cache added in 1b; guest-visible latency still to be measured in the browser.
 - Before Phase 2 renderer work: pass gate G-GEOM; name the `nxdk_pgraph_tests` suites.
 - In Phase 2: re-measure readback headed, with real frames and CPU load (G-D).
 
@@ -179,3 +179,43 @@ Carried forward (details in `decisions.md`):
   native release, load average 4–8. Spike A measured 123 MIPS. Cause not profiled.
 - Observed: 2BL runs at linear `0x0040xxxx`, not `0x80400000` as `hardware-inventory.md` says.
 
+## 2026-12-31 — Milestone 1b: kernel init, storage, USB
+
+- Commit: none yet (work is uncommitted in the working tree).
+- Added: x87, MMX and SSE1 (`crates/x86`); NV2A register file, FIFO and null PGRAPH
+  (`crates/nv2a`); APU front end and AC97 (`crates/apu`); ACPI, RTC, EEPROM generation, IDE with
+  ATAPI, raw/qcow2 images, read-ahead cache, OHCI, hubs and the XID gamepad (`crates/xbox`).
+- **Criterion: PASS in the native runner**, with USB read as in `decisions.md` (the title, not the
+  kernel, enumerates it). The BIOS boots to the dashboard without a disc, and with the Forza disc
+  it launches the title, which sets up OHCI and keeps rendering into the null renderer.
+- Disc boot: `xbox-boot … --dvd <xiso> --gamepad 1 --cpi 4 --max 2400000000 --max-trace 3000000`:
+  13.1 s virtual, 671 flips, no FIFO error, 66 s host. Compared per device with
+  `compare.py artifacts/trace/disc.trace artifacts/trace/ours/disc.trace --by-device`:
+  - Full match: IDE 7,838, PCI config 2,194, RTC 482, AC97 170, other MMIO 68, other ports 8.
+  - OHCI: the first 395 accesses match, then two interrupts arrive together instead of apart. No
+    access occurs only in ours. The reference also rewrites HcFmInterval about every 3 vblanks: the
+    title steers USB frames by the audio sample counter, which drifts in xemu and not in ours.
+  - SMBus: 2,202 accesses in both, in a different order; one status read differs. ACPI, APU and NV2A
+    differ in timing and polling counts; they were not matched value for value.
+- No-disc boot (700 M instructions): IDE 1,336, PCI 2,190, RTC 482, AC97 107 and the "other"
+  groups match `reference.trace` fully; 48 flips.
+- Read-ahead (G-E), 111 disc reads up to the title's start, modelled host latency:
+
+  | Host fetch | Cached | Guest delay p50 / p95 / max (ms) | Total (ms) |
+  |---|---|---|---|
+  | 1 ms | 103 | 0.20 / 0.79 / 1.00 | 27.6 |
+  | 7 ms | 100 | 0.20 / 6.79 / 7.00 | 85.1 |
+  | 31 ms | 100 | 0.20 / 30.79 / 31.00 | 314.6 |
+
+- Checks: `cargo test --release --workspace` 79 passed; `cargo clippy --workspace --all-targets` no
+  warnings; `cargo fmt --check` ok; wasm32 library build
+  ok; `npm test` 4/4; `tsc --noEmit` ok; `diff.py --cases 10000 --seed 22` 0 mismatches;
+  `diff.py --float --cases 15000 --length 25 --seed 21` 1 mismatch: both SSE operands are NaN, where
+  Unicorn applies the x87 rule and we return the first operand.
+- Found by the float tests and fixed: x87 single precision also cut the exponent range; the NaN
+  returned for two NaN operands; condition bits after FSCALE with a NaN.
+- **Not covered:** the WASM build has not been run, and no browser code drives the disks yet, so
+  browser latency is unmeasured. Not compared with Unicorn: transcendental functions, 64-bit
+  precision, directed rounding of arithmetic, exception flags (x87 arithmetic is done in `f64` and
+  exceptions are never delivered). Not modelled: isochronous USB, memory units, APU DSPs, network.
+- **Speed:** about 36 MIPS native; Spike A measured 123.

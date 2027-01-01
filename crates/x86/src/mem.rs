@@ -87,6 +87,7 @@ impl Cpu {
     }
 
     /// Translate a linear address for an access, setting A/D bits or raising #PF.
+    #[inline]
     pub(crate) fn translate<B: Bus>(
         &mut self,
         bus: &mut B,
@@ -107,7 +108,21 @@ impl Cpu {
                 return Ok(e.phys | (linear & 0xFFF));
             }
         }
-        // Miss, first write, or a permission failure: walk the tables again.
+        self.translate_slow(bus, linear, write, user)
+    }
+
+    /// Miss, first write, or a permission failure: walk the tables again.
+    #[cold]
+    #[inline(never)]
+    fn translate_slow<B: Bus>(
+        &mut self,
+        bus: &mut B,
+        linear: u32,
+        write: bool,
+        user: bool,
+    ) -> R<u32> {
+        let page = linear & 0xFFFF_F000;
+        let index = ((linear >> 12) as usize) & (TLB_SIZE - 1);
         let error = (u32::from(write) << 1) | (u32::from(user) << 2);
         let walk = match self.walk(bus, linear) {
             Ok(w) => w,

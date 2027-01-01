@@ -164,8 +164,16 @@ impl Pci {
         for f in &mut functions {
             match f.device {
                 HostBridge | Lpc => f.config[0x0e] = 0x80, // multifunction
+                Ide => {
+                    f.config[0x07] = 0x02; // medium DEVSEL
+                    f.config[0x06] = 0x80; // fast back-to-back
+                    f.config[0x09] = 0x80; // bus master
+                }
+                Usb0 | Usb1 => f.config[0x09] = 0x10, // OHCI
                 Agp => {
                     f.config[0x0e] = 0x01; // bridge header
+                    f.config[0x06] = 0xa0; // 66 MHz, fast back-to-back
+                    f.config[0x1e] = 0xa0;
                     f.wmask[0x18..0x1c].fill(0xff);
                     f.wmask[0x1c..0x1e].fill(0xf0);
                     f.wmask[0x20..0x28]
@@ -174,7 +182,7 @@ impl Pci {
                 }
                 _ => {}
             }
-            if !matches!(f.device, HostBridge | MemoryController | Lpc | Agp) {
+            if !matches!(f.device, HostBridge | MemoryController | Lpc | Ide | Agp) {
                 f.config[0x3d] = 1; // INTA
             }
         }

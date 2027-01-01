@@ -22,5 +22,7 @@ version = "0.1.0"
 name = "xbox-xbox"
 version = "0.1.0"
 dependencies = [
+ "xbox-apu",
+ "xbox-nv2a",
  "xbox-x86",
 ]

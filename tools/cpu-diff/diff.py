@@ -10,9 +10,15 @@ generated), and CMPXCHG8B clobbers lazily held flags (materialised first).
 Architecturally undefined flags are cleared by instructions emitted into the program
 right after the instruction that leaves them undefined, so they cannot propagate.
 
-usage: diff.py [--cases N] [--seed S] [--length L] [--show K]
+--float tests x87, MMX and SSE1 instead. The final state is compared through FXSAVE.
+Left out because results legitimately differ: transcendental functions, 64-bit
+precision (and arithmetic on values with more than 53 significant bits), directed rounding of arithmetic, and the exception flags we do not model.
+
+usage: diff.py [--float] [--cases N] [--seed S] [--length L] [--show K]
 """
 import argparse
+import gc
+import multiprocessing
 import random
 import struct
 import subprocess
@@ -444,6 +450,310 @@ class Gen:
         return marks
 
 
+SCRATCH, FXAREA = DATA + 0x1D00, DATA + 0x1E00
+MMX_OPS = ([*range(0x60, 0x6C), 0x74, 0x75, 0x76, 0xD1, 0xD2, 0xD3, 0xD5] + [*range(0xD8, 0xE6)]
+           + [*range(0xE8, 0xF0), 0xF1, 0xF2, 0xF3, 0xF5, 0xF6, 0xF8, 0xF9, 0xFA, 0xFC, 0xFD, 0xFE])
+
+
+class FloatGen(Gen):
+    """32-bit mode only. Tracks the stack depth, as Unicorn ignores overflow."""
+
+    def __init__(self, rng):
+        super().__init__(rng, 32)
+        self.single = rng.random() < 0.5
+        self.control = 0x007F if self.single else 0x027F
+        self.depth = 0
+        self.emit(b"\xDB\xE3")
+        self.set_control(self.control)
+
+    def store(self, addr, data):
+        for i in range(0, len(data), 4):
+            self.emit(b"\xC7\x05", struct.pack("<I", addr + i), data[i:i + 4])
+
+    def set_control(self, cw):
+        self.store(SCRATCH + 0x20, struct.pack("<I", cw))
+        self.emit(b"\xD9\x2D", struct.pack("<I", SCRATCH + 0x20))
+
+    def value(self, single, nan=True):
+        r = self.r
+        if r.random() < 0.25:
+            v = r.choice([0.0, -0.0, 1.0, -1.0, 2.5, -3.5, float("inf"), float("-inf"), 32767.5, -32768.5,
+                          2147483647.0, -2147483649.0, 1e19])
+        else:
+            v = r.choice([-1, 1]) * (1 + r.random()) * 2.0 ** r.randrange(-25, 25)
+            if r.random() < 0.3:
+                v = float(r.randrange(-1000, 1000))
+        if nan and r.random() < 0.04:
+            if single:
+                return struct.pack("<I", 0x7FC00000 | r.getrandbits(1) << 31 | r.getrandbits(22))
+            return struct.pack("<Q", 0x7FF8 << 48 | r.getrandbits(1) << 63 | r.getrandbits(50))
+        return struct.pack("<f" if single else "<d", v)
+
+    def at(self, opcode, reg, addr):
+        self.emit(opcode, (reg << 3) | 5, struct.pack("<I", addr))
+
+    def x87_load(self):
+        if self.depth == 8:
+            return self.x87_store()
+        self.depth += 1
+        c = self.r.randrange(6)
+        if c == 0:
+            self.emit(0xD9, self.r.choice([0xE8, 0xEE]))
+            if self.depth < 8 and self.r.random() < 0.3:
+                # The other constants have 64 significant bits; only copy them.
+                self.emit(0xD9, self.r.randrange(0xE9, 0xEE))
+                self.at(0xDB, 7, DATA + 0x100 * self.r.randrange(16))
+        elif c == 1 and self.depth > 1:
+            self.emit(0xD9, 0xC0 + self.r.randrange(self.depth - 1))
+        elif c == 2:
+            self.store(SCRATCH, struct.pack("<i", self.r.randrange(-32768, 32768)))
+            self.at(*self.r.choice([(0xDF, 0), (0xDB, 0), ]), SCRATCH)
+        elif c == 3 and not self.single:
+            self.store(SCRATCH, struct.pack("<q", self.r.randrange(-1 << 52, 1 << 52)))
+            self.at(0xDF, 5, SCRATCH)
+        else:
+            single = self.single or self.r.random() < 0.3
+            self.store(SCRATCH, self.value(single))
+            self.at(0xD9 if single else 0xDD, 0, SCRATCH)
+
+    def x87_arith(self):
+        if not self.depth:
+            return self.x87_load()
+        i = self.r.randrange(self.depth)
+        op = self.r.choice([0, 1, 4, 5, 6, 7])
+        c = self.r.randrange(5)
+        if c == 0:
+            self.emit(0xD8, 0xC0 | op << 3 | i)
+        elif c == 1:
+            self.emit(0xDC, 0xC0 | op << 3 | i)
+        elif c == 2 and i:
+            self.emit(0xDE, 0xC0 | op << 3 | i)
+            self.depth -= 1
+        elif c == 3:
+            self.store(SCRATCH, struct.pack("<i", self.r.randrange(-32768, 32768)))
+            self.at(self.r.choice([0xDA, 0xDE]), op, SCRATCH)
+        else:
+            single = self.single or self.r.random() < 0.3
+            self.store(SCRATCH, self.value(single))
+            self.at(0xD8 if single else 0xDC, op, SCRATCH)
+
+    def x87_compare(self):
+        if self.depth < 2:
+            return self.x87_load()
+        i = self.r.randrange(self.depth)
+        c = self.r.randrange(9)
+        if c == 0:
+            self.emit(0xD8, 0xD0 + i)
+        elif c == 1:
+            self.emit(0xDD, 0xE0 + i)
+        elif c == 2:
+            self.emit(0xDB, self.r.choice([0xE8, 0xF0]) + i)
+        elif c == 3:
+            self.emit(0xDF, self.r.choice([0xE8, 0xF0]) + i)
+            self.depth -= 1
+        elif c == 4:
+            self.emit(0xD9, self.r.choice([0xE4, 0xE5]))
+        elif c == 5:
+            self.emit(self.r.choice([b"\xDE\xD9", b"\xDA\xE9"]))
+            self.depth -= 2
+        elif c == 6:
+            self.emit(self.r.choice([0xDA, 0xDB]), 0xC0 + 8 * self.r.randrange(4) + i)
+        elif c == 7:
+            self.emit(self.r.choice([0xD8, 0xDD]), 0)
+            self.code[-1] = 0xD8 + i if self.code[-2] == 0xD8 else 0xE8 + i
+            self.depth -= 1
+        else:
+            self.emit(b"\xDF\xE0\x66\x25\x00\x7D")  # fnstsw ax; and ax, 0x7d00
+
+    def x87_unary(self):
+        if self.depth < 2:
+            return self.x87_load()
+        c = self.r.randrange(8)
+        if c < 2:
+            self.emit(0xD9, 0xE0 + c)
+        elif c == 2:
+            # FSQRT of a negative number leaves undefined condition bits.
+            self.emit(b"\xD9\xE1\xD9\xFA")
+        elif c == 3:
+            self.emit(0xD9, 0xC8 + self.r.randrange(self.depth))
+        elif c == 4:
+            # Unicorn's FPREM mishandles infinities, NaNs, zeros and the sign of
+            # a zero result, so give it a positive and a nonzero number.
+            self.emit(b"\xDD\xD8\xDD\xD8")
+            # Its FPREM1 is also wrong if the dividend is the smaller number.
+            y = self.r.randrange(1, 1 << 12) / self.r.choice([1, 4, 64])
+            for v in (y * self.r.choice([-1, 1]), y * 2 + self.r.randrange(1, 1 << 20) / 64):
+                self.store(SCRATCH, struct.pack("<f", v))
+                self.at(0xD9, 0, SCRATCH)
+            self.emit(0xD9, self.r.choice([0xF5, 0xF8]))
+        elif c == 5 and self.depth < 8:
+            # Unicorn's FXTRACT is wrong for infinities and NaNs, so use a number.
+            self.store(SCRATCH, struct.pack("<i", self.r.randrange(1, 1 << 24) * self.r.choice([-1, 1])))
+            self.emit(b"\xDD\xD8")
+            self.at(0xDB, 0, SCRATCH)
+            self.emit(b"\xD9\xF4")
+            self.depth += 1
+        elif c == 6:
+            self.emit(0xDD, 0xD0 + self.r.randrange(self.depth))
+        else:
+            # fscale by a small amount
+            self.store(SCRATCH, struct.pack("<i", self.r.randrange(-20, 20)))
+            if self.depth < 8:
+                self.at(0xDB, 0, SCRATCH)
+                self.emit(b"\xD9\xC9\xD9\xFD\xDD\xD9")
+
+    def x87_store(self):
+        if not self.depth:
+            return self.x87_load()
+        rc = self.r.randrange(4)
+        self.set_control(self.control | rc << 10)
+        out = DATA + 0x100 * self.r.randrange(16)
+        opcode, reg, pops = self.r.choice([(0xD9, 2, 0), (0xD9, 3, 1), (0xDD, 2, 0), (0xDD, 3, 1), (0xDB, 2, 0),
+                                           (0xDB, 3, 1), (0xDF, 2, 0), (0xDF, 3, 1), (0xDF, 7, 1), (0xDB, 7, 1),
+                                           (0xDF, 6, 1), (0, 0, 0)])
+        if (opcode, reg) == (0xDF, 6):
+            # Unicorn does not produce the indefinite value for FBSTP out of range.
+            self.store(SCRATCH, struct.pack("<i", self.r.getrandbits(31) - (1 << 30)))
+            self.emit(b"\xDD\xD8")
+            self.at(0xDB, 0, SCRATCH)
+        if opcode:
+            self.at(opcode, reg, out)
+            self.depth -= pops
+        else:
+            self.emit(0xD9, 0xFC)
+        self.set_control(self.control)
+
+    def mmx(self):
+        # MMX takes over the register stack, so leave it empty afterwards.
+        self.emit(b"\xDB\xE3")
+        self.set_control(self.control)
+        self.depth = 0
+        for n in range(8):
+            if self.r.random() < 0.6:
+                self.at(b"\x0F\x6F", n, self.pointer() & ~7)
+        for _ in range(self.r.randrange(1, 12)):
+            a, b = self.r.randrange(8), self.r.randrange(8)
+            c = self.r.randrange(14)
+            if c < 8:
+                op = self.r.choice(MMX_OPS)
+                if op in (0xD1, 0xD2, 0xD3, 0xE1, 0xE2, 0xF1, 0xF2, 0xF3) and self.r.random() < 0.8:
+                    self.store(SCRATCH, struct.pack("<Q", self.r.randrange(70)))
+                    self.at(bytes([0x0F, op]), a, SCRATCH)
+                elif self.r.random() < 0.3:
+                    self.at(bytes([0x0F, op]), a, self.pointer())
+                else:
+                    self.emit(0x0F, op, 0xC0 | a << 3 | b)
+            elif c == 8:
+                op, reg = self.r.choice([(0x71, 2), (0x71, 4), (0x71, 6), (0x72, 2), (0x72, 4), (0x72, 6),
+                                         (0x73, 2), (0x73, 6)])
+                self.emit(0x0F, op, 0xC0 | reg << 3 | a, self.r.randrange(70))
+            elif c == 9:
+                self.emit(0x0F, 0x70, 0xC0 | a << 3 | b, self.r.getrandbits(8))
+            elif c == 10:
+                self.emit(0x0F, 0xC4, 0xC0 | a << 3 | self.r.randrange(8), self.r.getrandbits(8))
+            elif c == 11:
+                self.emit(0x0F, self.r.choice([0xC5, 0xC5]), 0xC0 | self.dst_reg() << 3 | b, self.r.getrandbits(8))
+            elif c == 12:
+                self.emit(0x0F, 0xD7, 0xC0 | self.dst_reg() << 3 | b)
+            elif self.r.random() < 0.5:
+                self.emit(0x0F, self.r.choice([0x6E, 0x7E]), 0xC0 | a << 3 | self.dst_reg())
+            else:
+                self.set_reg(7, self.pointer())
+                self.emit(0x0F, 0xF7, 0xC0 | a << 3 | b)
+        for n in range(8):
+            self.at(b"\x0F\x7F", n, DATA + 0x1000 + 8 * self.r.randrange(64))
+        if self.r.random() < 0.8:
+            self.emit(b"\x0F\x77")
+        self.emit(b"\xDB\xE3")
+        self.set_control(self.control)
+
+    def sse_load(self):
+        # No NaNs: given two, Unicorn picks by the x87 rule, not the first operand.
+        self.store(SCRATCH, b"".join(self.value(True, nan=False) for _ in range(4)))
+        self.at(self.r.choice([b"\x0F\x10", b"\x0F\x28", b"\xF3\x0F\x10", b"\x0F\x12", b"\x0F\x16"]),
+                self.r.randrange(8), SCRATCH)
+
+    def sse(self):
+        a, b = self.r.randrange(8), self.r.randrange(8)
+        pair = 0xC0 | a << 3 | b
+        rep = self.r.choice([b"", b"\xF3"])
+        c = self.r.randrange(10)
+        if c < 4:
+            op = self.r.choice([0x51, 0x52, 0x53, 0x58, 0x59, 0x5C, 0x5D, 0x5E, 0x5F])
+            if self.r.random() < 0.4:
+                self.store(SCRATCH, b"".join(self.value(True, nan=False) for _ in range(4)))
+                self.at(rep + bytes([0x0F, op]), a, SCRATCH)
+            else:
+                self.emit(rep, 0x0F, op, pair)
+        elif c == 4:
+            self.emit(0x0F, self.r.choice([0x54, 0x55, 0x56, 0x57, 0x14, 0x15, 0x12, 0x16, 0x10, 0x28]), pair)
+        elif c == 5:
+            self.emit(rep, 0x0F, 0xC2, pair, self.r.randrange(8))
+        elif c == 6:
+            self.emit(0x0F, 0xC6, pair, self.r.getrandbits(8))
+        elif c == 7:
+            self.emit(0x0F, self.r.choice([0x2E, 0x2F]), pair)
+        elif c == 8:
+            self.emit(0x0F, 0x50, 0xC0 | self.dst_reg() << 3 | b)
+            self.emit(b"\xF3\x0F\x2A", 0xC0 | a << 3 | self.r.randrange(8))
+        else:
+            self.store(SCRATCH + 0x20, struct.pack("<I", 0x1F80 | self.r.randrange(4) << 13))
+            self.at(b"\x0F\xAE", 2, SCRATCH + 0x20)
+            self.emit(b"\xF3\x0F", self.r.choice([0x2C, 0x2D]), 0xC0 | self.dst_reg() << 3 | b)
+            self.store(SCRATCH + 0x20, struct.pack("<I", 0x1F80))
+            self.at(b"\x0F\xAE", 2, SCRATCH + 0x20)
+            self.at(self.r.choice([b"\x0F\x11", b"\x0F\x29", b"\xF3\x0F\x11", b"\x0F\x13", b"\x0F\x17"]),
+                    a, DATA + 16 * self.r.randrange(64))
+
+    def program(self, length):
+        # Set CR4.OSFXSR here: setting it through Unicorn's API has no effect.
+        self.emit(b"\xB8\x00\x02\x00\x00\x0F\x22\xE0")
+        for n in range(8):
+            self.at(b"\x0F\x57", n, 0)
+            self.code[-5:] = bytes([0xC0 | n << 3 | n])
+        classes = [(self.x87_load, 20), (self.x87_arith, 30), (self.x87_compare, 14), (self.x87_unary, 12),
+                   (self.x87_store, 12), (self.mmx, 4), (self.sse_load, 10), (self.sse, 25)]
+        funcs, weights = zip(*classes)
+        marks = []
+        for _ in range(length):
+            f = self.r.choices(funcs, weights)[0]
+            marks.append((len(self.code), f.__name__))
+            f()
+        return marks
+
+
+# Unicorn's FXSAVE leaves out the SSE registers, so MOVUPS stores them.
+FXSAVE = b"\x0F\xAE\x05" + struct.pack("<I", FXAREA) + b"".join(
+    bytes([0x0F, 0x11, n << 3 | 5]) + struct.pack("<I", FXAREA + 160 + 16 * n) for n in range(8))
+
+
+def mask_float(data):
+    """Clear what FXSAVE stores but the comparison leaves out."""
+    d = bytearray(data)
+    fx = FXAREA - DATA
+    status = struct.unpack_from("<H", d, fx + 2)[0] & 0x7D00  # top of stack, C3 C2 C0
+    struct.pack_into("<H", d, fx + 2, status)
+    d[fx + 5:fx + 24] = bytes(19)  # opcode, instruction and data pointers
+    d[fx + 24:fx + 32] = bytes(8)  # MXCSR and its mask
+    top = struct.unpack_from("<H", d, fx + 2)[0] >> 11 & 7
+    for n in range(8):
+        if not d[fx + 4] >> (top + n & 7) & 1:
+            d[fx + 32 + 16 * n:fx + 42 + 16 * n] = bytes(10)  # empty: contents do not matter
+        d[fx + 42 + 16 * n:fx + 48 + 16 * n] = bytes(6)
+    d[fx + 288:] = bytes(224)
+    return bytes(d)
+
+
+def make_float_case(seed, length):
+    rng = random.Random(seed)
+    g = FloatGen(rng)
+    marks = g.program(length)
+    regs = [rng.getrandbits(32) for _ in range(8)]
+    regs[4] = DATA + 0x1800
+    return dict(seed=seed, bits=32, code=bytes(g.code) + FXSAVE, regs=regs, flags=2, data=rng.randbytes(DATA_LEN),
+                marks=marks, float=True)
+
+
 def make_case(seed, length):
     rng = random.Random(seed)
     bits = 32 if rng.random() < 0.7 else 16
@@ -507,6 +817,9 @@ def encode(c):
 
 
 def run_ours(binary, cases):
+    # Unicorn instances sit in reference cycles and map large buffers, which
+    # makes starting a process very slow until they are freed.
+    gc.collect()
     out = subprocess.run([binary], input=b"".join(map(encode, cases)), capture_output=True, check=True)
     size = 44 + DATA_LEN
     assert len(out.stdout) == size * len(cases)
@@ -518,8 +831,10 @@ def run_ours(binary, cases):
     return results
 
 
-def differences(a, b):
+def differences(a, b, floats=False):
     d = []
+    if floats:
+        a, b = (*a[:4], mask_float(a[4])), (*b[:4], mask_float(b[4]))
     if a[0] != b[0]:
         d.append(f"status ours={a[0]:#x} unicorn={b[0] if isinstance(b[0], str) else hex(b[0])}")
     # Unicorn reports the next EIP, not the faulting one, for trap-like events.
@@ -538,48 +853,70 @@ def differences(a, b):
 
 def minimise(binary, case):
     """Return the shortest prefix of whole generated instructions that still differs."""
-    cuts = [off for off, _ in case["marks"][1:]] + [len(case["code"])]
+    floats = case.get("float", False)
+    tail = FXSAVE if floats else b""
+    cuts = [off for off, _ in case["marks"][1:]] + [len(case["code"]) - len(tail)]
     for i, cut in enumerate(cuts):
-        short = dict(case, code=case["code"][:cut])
-        d = differences(run_ours(binary, [short])[0], reference(short))
+        short = dict(case, code=case["code"][:cut] + tail)
+        d = differences(run_ours(binary, [short])[0], reference(short), floats)
         if d:
             off, name = case["marks"][i]
             return name, case["code"][off:cut], d
     return "?", b"", []
 
 
+CHUNK = 50
+
+
+def run_chunk(job):
+    """Run some cases; returns Unicorn's outcomes and the seeds that differ."""
+    binary, floats, length, seeds = job
+    cases = [(make_float_case if floats else make_case)(s, length) for s in seeds]
+    statuses, failed = [], []
+    for case, ours in zip(cases, run_ours(binary, cases)):
+        ref = reference(case)
+        statuses.append(ref[0])
+        if differences(ours, ref, floats):
+            failed.append(case["seed"])
+    return statuses, failed
+
+
+def minimise_seed(job):
+    binary, floats, length, seed = job
+    return minimise(binary, (make_float_case if floats else make_case)(seed, length))
+
+
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--float", action="store_true", help="test x87, MMX and SSE1")
     ap.add_argument("--cases", type=int, default=5000)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--length", type=int, default=40)
     ap.add_argument("--show", type=int, default=10)
+    ap.add_argument("--jobs", type=int, default=4, help="processes")
     args = ap.parse_args()
     root = Path(__file__).resolve().parents[2]
     subprocess.run(["cargo", "build", "--release", "-q", "-p", "xbox-x86", "--example", "cpudiff"],
                    cwd=root, check=True)
     binary = str(root / "target/release/examples/cpudiff")
 
-    failures = 0
-    shown = 0
+    failures = []
     outcomes = Counter()
-    groups = Counter()
-    for start in range(0, args.cases, 500):
-        cases = [make_case(args.seed * 1_000_000 + i, args.length)
-                 for i in range(start, min(start + 500, args.cases))]
-        for case, ours in zip(cases, run_ours(binary, cases)):
-            ref = reference(case)
-            outcomes[ref[0]] += 1
-            if differences(ours, ref):
-                failures += 1
-                name, code, d = minimise(binary, case)
-                groups[name] += 1
-                if shown < args.show:
-                    shown += 1
-                    print(f"seed {case['seed']} {case['bits']}-bit {name} [{code.hex(' ')}]: {'; '.join(d)}")
+    jobs = [(binary, args.float, args.length, [args.seed * 1_000_000 + i for i in
+             range(start, min(start + CHUNK, args.cases))]) for start in range(0, args.cases, CHUNK)]
+    with multiprocessing.Pool(args.jobs) as pool:
+        for statuses, failed in pool.imap(run_chunk, jobs):
+            outcomes.update(statuses)
+            failures += failed
+        # Minimising is slow, so only for the cases that are shown.
+        shown = [(binary, args.float, args.length, seed) for seed in failures[:args.show]]
+        groups = Counter()
+        for seed, (name, code, d) in zip(failures, pool.imap(minimise_seed, shown)):
+            groups[name] += 1
+            print(f"seed {seed} {name} [{code.hex(' ')}]: {'; '.join(d)}")
     print(f"cases {args.cases}, instructions/case {args.length} (generator units), seed {args.seed}")
     print("unicorn outcomes:", {(hex(k) if isinstance(k, int) else k): v for k, v in sorted(outcomes.items(), key=str)})
-    print(f"mismatching cases: {failures}", dict(groups) if groups else "")
+    print(f"mismatching cases: {len(failures)}", f"shown: {dict(groups)}" if groups else "")
     return 1 if failures else 0
 
 

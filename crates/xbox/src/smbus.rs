@@ -1,6 +1,5 @@
 //! MCPX (AMD-756 style) SMBus host and the devices behind it, ported from xemu
 //! `amd_smbus.c`, `smbus_xbox_smc.c`, `smbus_cx25871.c`, `smbus_adm1032.c`.
-//! EEPROM contents are generated in milestone 1b; until then it reads as zero.
 
 struct Smc {
     cmd: u8,
@@ -27,6 +26,7 @@ pub struct Smbus {
     command: u8,
     block: [u8; 32],
     block_index: usize,
+    irq: bool,
     smc: Smc,
     encoder: RegFile,
     eeprom: RegFile,
@@ -48,6 +48,7 @@ impl Default for Smbus {
             command: 0,
             block: [0; 32],
             block_index: 0,
+            irq: false,
             smc: Smc {
                 cmd: 0,
                 version_index: 0,
@@ -75,6 +76,29 @@ impl Default for Smbus {
 impl Smbus {
     pub fn smc_response(&self) -> [Option<u8>; 2] {
         self.smc.response
+    }
+
+    /// The video encoder counts fields in the low bits of register 6.
+    pub fn vblank(&mut self) {
+        let r = &mut self.encoder.regs[6];
+        *r = *r & 0xf0 | r.wrapping_add(1) & 0x0f;
+    }
+
+    /// Interrupt level (the LPC bridge routes it).
+    pub fn irq(&self) -> bool {
+        self.irq
+    }
+
+    pub fn eeprom(&self) -> &[u8; 256] {
+        &self.eeprom.regs
+    }
+
+    pub fn set_eeprom(&mut self, image: &[u8; 256]) {
+        self.eeprom.regs = *image;
+    }
+
+    pub fn insert_disc(&mut self) {
+        self.smc.tray = 0x60;
     }
 
     fn present(addr: u8) -> bool {
@@ -201,6 +225,8 @@ impl Smbus {
     pub fn write(&mut self, offset: u16, val: u8) {
         match offset {
             0x0 => {
+                // Clearing a flag that is not set re-raises the interrupt.
+                self.irq = self.control & 0x10 != 0 && val & 0x37 & !self.status != 0;
                 self.status = if val & 0x37 != 0 { 0 } else { 0x10 };
                 self.block_index = 0;
             }
@@ -211,6 +237,9 @@ impl Smbus {
                 }
                 if val & 0x08 != 0 {
                     self.transaction();
+                    if val & 0x10 != 0 && self.status != 0 {
+                        self.irq = true;
+                    }
                 }
             }
             0x4 => self.address = val,

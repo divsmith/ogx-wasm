@@ -1,8 +1,8 @@
 //! Original Xbox CPU (Pentium III) core: the tier-0 interpreter.
 //!
-//! Milestone 1a scope: the integer instruction set in real and protected mode, segmentation,
-//! paging and exceptions. x87, MMX, SSE, V86 mode, task switching and PAE are not implemented
-//! and are reported as [`Exit::Unimplemented`].
+//! Scope: the integer instruction set in real and protected mode, segmentation, paging,
+//! exceptions, x87 (`f64` arithmetic), MMX and SSE1. V86 mode, task switching and PAE are
+//! not implemented and are reported as [`Exit::Unimplemented`].
 
 pub mod bus;
 pub use bus::Bus;
@@ -10,12 +10,17 @@ pub use bus::Bus;
 mod alu;
 mod exec;
 mod exec0f;
+mod f80;
+mod fpu;
 mod mem;
 mod msr;
+mod simd;
 mod system;
 #[cfg(test)]
 mod tests;
 
+pub use f80::F80;
+pub use fpu::Fpu;
 pub use mem::Tlb;
 pub use msr::Msrs;
 
@@ -67,6 +72,8 @@ pub const CR4_TSD: u32 = 1 << 2;
 pub const CR4_DE: u32 = 1 << 3;
 pub const CR4_PSE: u32 = 1 << 4;
 pub const CR4_PAE: u32 = 1 << 5;
+/// MXCSR bits a Pentium III implements (no denormals-are-zero).
+pub(crate) const MXCSR_MASK: u32 = 0xFFBF;
 pub const CR4_OSFXSR: u32 = 1 << 9;
 
 /// A segment register with its cached ("hidden") descriptor.
@@ -161,6 +168,7 @@ pub struct Cpu {
     pub cr4: u32,
     pub dr: [u32; 8],
     pub mxcsr: u32,
+    pub fpu: Fpu,
     pub msrs: Msrs,
     pub halted: bool,
     pub shutdown: bool,
@@ -235,6 +243,7 @@ impl Cpu {
             cr4: 0,
             dr: [0, 0, 0, 0, 0, 0, 0xFFFF_0FF0, 0x400],
             mxcsr: 0x1F80,
+            fpu: Fpu::default(),
             msrs: Msrs::default(),
             halted: false,
             shutdown: false,

@@ -1009,26 +1009,6 @@ impl Cpu {
         Ok(())
     }
 
-    fn x87<B: Bus>(&mut self, bus: &mut B, i: &Insn, op: u8) -> R<()> {
-        let byte = {
-            let start = self.eip;
-            let b = self.fetch8(bus)?;
-            if b < 0xC0 {
-                self.eip = start;
-                self.modrm(bus, i)?;
-            }
-            b
-        };
-        if self.cr0 & (CR0_EM | CR0_TS) != 0 {
-            return Err(Fault::Exception(NM, None));
-        }
-        // FNINIT and FNCLEX only touch x87 state, which nothing can observe until x87 exists.
-        if op == 0xDB && matches!(byte, 0xE2 | 0xE3) {
-            return Ok(());
-        }
-        Err(Fault::Unimpl(format!("x87 opcode {op:02x} {byte:02x}")))
-    }
-
     fn daa_das(&mut self, subtract: bool) {
         let al = self.reg(1, 0);
         let old_cf = self.eflags & CF != 0;

@@ -7,7 +7,7 @@
 //!   u32 eip, u32 eflags, u32 regs[8], [u8; DATA_LEN]
 
 use std::io::{Read, Write};
-use xbox_x86::{Bus, CR0_PE, CS, Cpu, Exit, Segment};
+use xbox_x86::{Bus, CR0_PE, CR4_OSFXSR, CS, Cpu, Exit, Segment};
 
 const CODE: usize = 0x1000;
 const DATA: usize = 0x4000;
@@ -90,6 +90,7 @@ fn main() {
         if bits == 32 {
             cpu.cr0 |= CR0_PE;
         }
+        cpu.cr4 |= CR4_OSFXSR;
         // No handlers: an exception escalates to shutdown with the state at the fault.
         cpu.idtr.limit = 0;
         cpu.eip = CODE as u32;
