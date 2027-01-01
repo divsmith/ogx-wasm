@@ -11,6 +11,13 @@ name = "xbox-nv2a"
 version = "0.1.0"
 
 [[package]]
+name = "xbox-web"
+version = "0.1.0"
+dependencies = [
+ "xbox-xbox",
+]
+
+[[package]]
 name = "xbox-x86"
 version = "0.1.0"
 

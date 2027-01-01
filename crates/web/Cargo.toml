@@ -1,0 +1,15 @@
+[package]
+name = "xbox-web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "xbox-emu web crate (WASM interface for the machine worker)"
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+
+[dependencies]
+xbox-xbox = { path = "../xbox" }

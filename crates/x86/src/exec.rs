@@ -55,7 +55,28 @@ impl ModRm {
 }
 
 impl Cpu {
+    /// The next `N` code bytes, if they were prefetched.
+    #[inline]
+    fn prefetched<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let at = self.eip.wrapping_sub(self.insn_eip);
+        if at + N as u32 > self.code_len {
+            return None;
+        }
+        self.eip = self.eip.wrapping_add(N as u32);
+        self.code.get(at as usize..)?.first_chunk().copied()
+    }
+
+    #[inline]
     pub(crate) fn fetch8<B: Bus>(&mut self, bus: &mut B) -> R<u8> {
+        match self.prefetched() {
+            Some([b]) => Ok(b),
+            None => self.fetch8_slow(bus),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn fetch8_slow<B: Bus>(&mut self, bus: &mut B) -> R<u8> {
         if self.eip > self.segs[CS].limit || self.eip.wrapping_sub(self.insn_eip) >= 15 {
             return Err(gp(0));
         }
@@ -66,12 +87,18 @@ impl Cpu {
     }
 
     pub(crate) fn fetch16<B: Bus>(&mut self, bus: &mut B) -> R<u16> {
+        if let Some(b) = self.prefetched() {
+            return Ok(u16::from_le_bytes(b));
+        }
         let lo = self.fetch8(bus)?;
         let hi = self.fetch8(bus)?;
         Ok(u16::from_le_bytes([lo, hi]))
     }
 
     pub(crate) fn fetch32<B: Bus>(&mut self, bus: &mut B) -> R<u32> {
+        if let Some(b) = self.prefetched() {
+            return Ok(u32::from_le_bytes(b));
+        }
         let lo = self.fetch16(bus)?;
         let hi = self.fetch16(bus)?;
         Ok(u32::from(lo) | (u32::from(hi) << 16))
@@ -100,7 +127,6 @@ impl Cpu {
                 rm: Rm::Reg(rm),
             });
         }
-        let r = self.regs;
         let (mut off, mut seg);
         if i.addr32 {
             seg = DS;
@@ -111,12 +137,12 @@ impl Cpu {
                 off = if index == 4 {
                     0
                 } else {
-                    r[index as usize] << (sib >> 6)
+                    self.regs[index as usize] << (sib >> 6)
                 };
                 if base == 5 && md == 0 {
                     off = off.wrapping_add(self.fetch32(bus)?);
                 } else {
-                    off = off.wrapping_add(r[base as usize]);
+                    off = off.wrapping_add(self.regs[base as usize]);
                     if base == 4 || base == 5 {
                         seg = SS;
                     }
@@ -124,7 +150,7 @@ impl Cpu {
             } else if rm == 5 && md == 0 {
                 off = self.fetch32(bus)?;
             } else {
-                off = r[rm as usize];
+                off = self.regs[rm as usize];
                 if rm == 5 {
                     seg = SS;
                 }
@@ -135,6 +161,7 @@ impl Cpu {
                 off = off.wrapping_add(self.fetch32(bus)?);
             }
         } else {
+            let r = &self.regs;
             let (b, x, si, di, bp) = (r[EBX], 0u32, r[ESI], r[EDI], r[EBP]);
             (off, seg) = match rm {
                 0 => (b.wrapping_add(si), DS),

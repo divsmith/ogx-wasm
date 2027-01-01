@@ -245,7 +245,9 @@ impl Cpu {
         let scalar_form = matches!(op, 0x10 | 0x11 | 0x2a | 0x2c | 0x2d | 0xc2)
             || matches!(op, 0x51..=0x53 | 0x58 | 0x59 | 0x5c..=0x5f);
         if !(prefix.is_empty() || (prefix == "f3 " && scalar_form)) {
-            return Err(Fault::Unimpl(format!("SSE2 opcode {prefix}0f {op:02x}")));
+            return Err(Fault::Unimpl(
+                format!("SSE2 opcode {prefix}0f {op:02x}").into(),
+            ));
         }
         if sse {
             self.sse(bus, i, op, prefix == "f3 ")

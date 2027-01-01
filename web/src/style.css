@@ -82,3 +82,10 @@ footer {
   font-size: 12px;
   line-height: 1.5;
 }
+
+#boot { display: grid; gap: 10px; margin: 28px 0 16px; }
+#boot label { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+#boot button { justify-self: start; padding: 8px 20px; font: inherit; }
+#state[data-state="error"] { color: #ff9b8a; }
+pre { overflow-x: auto; font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; }
+pre:empty { display: none; }

@@ -2,6 +2,7 @@
 //! boot path touches. Implements [`xbox_x86::Bus`].
 
 mod acpi;
+pub mod console;
 pub mod disk;
 pub mod eeprom;
 mod ide;
@@ -440,6 +441,11 @@ impl Bus for Machine {
         let v = self.device_read(paddr, size);
         self.record("mr", paddr, size, v);
         v
+    }
+
+    #[inline]
+    fn code(&mut self, paddr: u32) -> Option<[u8; 16]> {
+        self.ram.bytes.get(paddr as usize..)?.first_chunk().copied()
     }
 
     #[inline]

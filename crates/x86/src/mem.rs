@@ -234,6 +234,10 @@ impl Cpu {
     /// Apply segment type and limit checks and return the linear address.
     pub(crate) fn linear(&self, seg: usize, off: u32, size: u32, write: bool) -> R<u32> {
         let s = &self.segs[seg];
+        // Present, writable, expand-up data that covers everything: the usual case.
+        if s.attr & 0x9E == 0x92 && s.limit == 0xFFFF_FFFF {
+            return Ok(s.base.wrapping_add(off));
+        }
         let fail = || Fault::Exception(if seg == SS { SSF } else { GP }, Some(0));
         let code = s.attr & 0x18 == 0x18;
         if self.pe() {

@@ -124,7 +124,7 @@ pub enum Exit {
 #[derive(Debug)]
 pub(crate) enum Fault {
     Exception(u8, Option<u32>),
-    Unimpl(String),
+    Unimpl(Box<str>),
 }
 
 pub(crate) type R<T> = Result<T, Fault>;
@@ -180,6 +180,13 @@ pub struct Cpu {
     pub(crate) inhibit_tf: bool,
     /// EIP of the instruction being executed.
     pub(crate) insn_eip: u32,
+    /// Code bytes from `insn_eip` on. `code_len` of them may be used: they are in
+    /// the same page, inside the CS limit and within the longest instruction.
+    pub(crate) code: [u8; 16],
+    pub(crate) code_len: u32,
+    /// Segments and CPL as they were before the instruction, once it changes them.
+    old_segs: ([Segment; 6], u8),
+    segs_touched: bool,
     instructions: u64,
 }
 
@@ -252,6 +259,10 @@ impl Cpu {
             inhibit_irq: false,
             inhibit_tf: false,
             insn_eip: 0xFFF0,
+            code: [0; 16],
+            code_len: 0,
+            old_segs: (segs, 0),
+            segs_touched: false,
             instructions: 0,
         }
     }
@@ -287,11 +298,48 @@ impl Cpu {
         self.cpl = s.cpl;
     }
 
-    fn unimplemented(&self, what: String) -> Exit {
+    /// Call before changing `segs` or `cpl`, so that a fault can undo it.
+    pub(crate) fn touch_segs(&mut self) {
+        if !self.segs_touched {
+            self.segs_touched = true;
+            self.old_segs = (self.segs, self.cpl);
+        }
+    }
+
+    /// Undo the register changes of an instruction that faulted.
+    #[cold]
+    fn undo(&mut self, regs: [u32; 8], eflags: u32) {
+        self.regs = regs;
+        self.eip = self.insn_eip;
+        self.eflags = eflags;
+        if self.segs_touched {
+            (self.segs, self.cpl) = self.old_segs;
+        }
+    }
+
+    /// Fetch the code bytes of the next instruction, if that cannot fault.
+    #[inline]
+    fn prefetch<B: Bus>(&mut self, bus: &mut B) {
+        self.code_len = 0;
+        let cs = &self.segs[CS];
+        let Some(room) = cs.limit.checked_sub(self.eip) else {
+            return;
+        };
+        let lin = cs.base.wrapping_add(self.eip);
+        let Ok(pa) = self.translate(bus, lin, false, self.cpl == 3) else {
+            return; // raised again by the first fetch
+        };
+        if let Some(code) = bus.code(pa) {
+            self.code = code;
+            self.code_len = (0x1000 - (lin & 0xFFF)).min(15).min(room.saturating_add(1));
+        }
+    }
+
+    fn unimplemented(&self, what: impl Into<String>) -> Exit {
         Exit::Unimplemented {
             eip: self.eip,
             cs: self.segs[CS].selector,
-            what,
+            what: what.into(),
         }
     }
 
@@ -327,8 +375,18 @@ impl Cpu {
             let tf = self.eflags & flags::TF != 0;
             self.inhibit_tf = false;
             self.insn_eip = self.eip;
-            let snap = self.snapshot();
-            match self.exec_one(bus) {
+            self.segs_touched = false;
+            let (regs, eflags) = (self.regs, self.eflags);
+            #[cfg(debug_assertions)]
+            let (segs, cpl) = (self.segs, self.cpl);
+            self.prefetch(bus);
+            let result = self.exec_one(bus);
+            if result.is_err() {
+                self.undo(regs, eflags);
+                #[cfg(debug_assertions)]
+                assert!(segs == self.segs && cpl == self.cpl, "missing touch_segs");
+            }
+            match result {
                 Ok(()) => {
                     self.instructions += 1;
                     if tf && !self.inhibit_tf {
@@ -339,14 +397,12 @@ impl Cpu {
                     }
                 }
                 Err(Fault::Exception(vector, code)) => {
-                    self.restore(&snap);
                     self.inhibit_irq = false;
                     if let Some(exit) = self.exception(bus, vector, code) {
                         return exit;
                     }
                 }
                 Err(Fault::Unimpl(what)) => {
-                    self.restore(&snap);
                     return self.unimplemented(what);
                 }
             }

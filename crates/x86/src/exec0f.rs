@@ -376,6 +376,7 @@ impl Cpu {
             return Err(Fault::Unimpl("PAE paging".into()));
         }
         if value & CR0_PE == 0 {
+            self.touch_segs();
             self.cpl = 0;
         }
         self.cr0 = value;

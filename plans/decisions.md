@@ -151,3 +151,43 @@ The cache (`crates/xbox/src/readahead.rs`) serves about 90 % of disc reads durin
 without waiting. Reads that do wait still take the full host latency, so with Spike E's 7 ms p95
 the guest sees a p95 of 6.8 ms, above the 5 ms gate. These figures use a modelled host latency in
 the native runner. Measuring with real browser reads is still open.
+
+## 2027-01-01 — G-GEOM: proposed design and thresholds (written before any measurement). **Open.**
+
+**Design (lead's recommendation): transform in a compute pass, then assemble in the vertex shader.**
+
+1. A compute shader runs the NV2A vertex program once per vertex and stores all its outputs in a
+   buffer. NV2A vertex programs cannot read textures, so these passes can run before the render pass
+   that uses them, and many draws can share one.
+2. The render pipeline's vertex shader takes no vertex attributes. From `vertex_index` it finds its
+   primitive and corner, reads that primitive's transformed vertices from the buffer, and outputs what
+   `geom.c` outputs: three flat positions, `triMZ`, and colours from the provoking vertex.
+3. xemu's pixel shader then stays as it is, including its own depth calculation.
+
+This covers quads, quad strips, flat shading from any provoking vertex, line and point fill modes, and the
+coincident-vertex test, all without rewriting indices on the CPU.
+
+It replaces matrix §3.2 items 1 and 2 (interpolated depth, slope from derivatives). Those need less vertex
+work but give different depth values from xemu, and multipass `EQUAL` tests could fail. Running the
+program three times per corner would also be exact, at about three times the vertex cost.
+
+**Reference:** xemu's own generated vertex, geometry and pixel shaders, run in native OpenGL on the
+same GPU with the same synthetic scenes (no game data).
+
+**Scenes:** triangles, strips, fans, quads, quad strips and polygons; smooth and flat with first and last
+provoking vertex; fill, line and point modes; Z and W buffering; 16 and 24 bit depth; polygon offset;
+coincident vertices, including opposite signs of `w`.
+
+**Pass thresholds, all required:**
+
+| Check | Threshold |
+|---|---|
+| Coverage in fill mode | at most 0.1 % of covered pixels differ |
+| Depth, where both cover the pixel | at least 99.9 % identical after quantisation, none off by more than 1 step |
+| `EQUAL` second pass with a different pixel shader | 100 % of first-pass pixels pass |
+| Flat-shaded colour, where both cover the pixel | 100 % identical |
+| Smooth colour | at most 1/255 per channel |
+| Line and point modes | every drawn pixel has a match within 1 pixel, both ways |
+| Cost on the M1 Pro at 640x480 | 100,000 vertices in 200 draws: GPU time at most 4 ms (p95) |
+
+If a correctness check fails, the fallback to test is running the vertex program per corner.

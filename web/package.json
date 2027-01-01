@@ -4,7 +4,10 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "core": "cargo build --release --target wasm32-unknown-unknown -p xbox-web",
+    "predev": "npm run core",
     "dev": "vite",
+    "prebuild": "npm run core",
     "build": "vite build",
     "preview": "vite preview",
     "serve:static": "node scripts/serve-static.mjs",

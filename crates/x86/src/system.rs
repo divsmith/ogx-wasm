@@ -121,6 +121,7 @@ impl Cpu {
     }
 
     fn load_real(&mut self, seg: usize, selector: u16) {
+        self.touch_segs();
         let s = &mut self.segs[seg];
         s.selector = selector;
         s.base = u32::from(selector) << 4;
@@ -151,10 +152,12 @@ impl Cpu {
                 return Err(Fault::Exception(SSF, Some(code)));
             }
             self.set_accessed(bus, &mut d)?;
+            self.touch_segs();
             self.segs[SS] = d.segment(selector);
             return Ok(());
         }
         if null(selector) {
+            self.touch_segs();
             self.segs[seg] = Segment {
                 selector,
                 base: 0,
@@ -171,6 +174,7 @@ impl Cpu {
             return Err(Fault::Exception(NP, Some(code)));
         }
         self.set_accessed(bus, &mut d)?;
+        self.touch_segs();
         self.segs[seg] = d.segment(selector);
         Ok(())
     }
@@ -178,7 +182,9 @@ impl Cpu {
     /// Commit a new CS from a validated code descriptor.
     fn load_cs<B: Bus>(&mut self, bus: &mut B, selector: u16, mut d: Desc, cpl: u8) -> R<()> {
         self.set_accessed(bus, &mut d)?;
+        self.touch_segs();
         self.segs[CS] = d.segment((selector & !3) | u16::from(cpl));
+        self.touch_segs();
         self.cpl = cpl;
         Ok(())
     }
@@ -241,9 +247,9 @@ impl Cpu {
         }
         match d.typ() {
             4 | 12 => self.call_gate(bus, selector, d, call),
-            1 | 3 | 5 | 9 | 11 => Err(Fault::Unimpl(format!(
-                "task switch via far transfer to {selector:#06x}"
-            ))),
+            1 | 3 | 5 | 9 | 11 => Err(Fault::Unimpl(
+                format!("task switch via far transfer to {selector:#06x}").into(),
+            )),
             _ => Err(gp(code)),
         }
     }
@@ -291,6 +297,7 @@ impl Cpu {
             }
             let new_cpl = d.dpl();
             self.switch_stack(bus, new_cpl, 0)?;
+            self.touch_segs();
             self.cpl = new_cpl;
             self.push(bus, size, old_ss)?;
             self.push(bus, size, old_sp)?;
@@ -339,6 +346,7 @@ impl Cpu {
             return Err(Fault::Exception(SSF, Some(code | ext)));
         }
         self.set_accessed(bus, &mut d)?;
+        self.touch_segs();
         self.segs[SS] = d.segment(ss);
         self.regs[ESP] = sp;
         Ok(())
@@ -350,6 +358,7 @@ impl Cpu {
             let s = self.segs[seg];
             let conforming_code = s.attr & 0x1C == 0x1C;
             if !conforming_code && s.dpl() < self.cpl {
+                self.touch_segs();
                 self.segs[seg] = Segment {
                     selector: 0,
                     base: 0,
@@ -537,7 +546,9 @@ impl Cpu {
             return Err(Fault::Exception(NP, Some(idt_code)));
         }
         if gate.typ() == 5 {
-            return Err(Fault::Unimpl(format!("task gate for vector {vector:#04x}")));
+            return Err(Fault::Unimpl(
+                format!("task gate for vector {vector:#04x}").into(),
+            ));
         }
         let size: u8 = if gate.typ() & 8 != 0 { 4 } else { 2 };
         let interrupt_gate = gate.typ() & 1 == 0;
@@ -574,6 +585,7 @@ impl Cpu {
             let old_ss = u32::from(self.segs[SS].selector);
             let old_sp = self.regs[ESP];
             self.switch_stack(bus, new_cpl, ext)?;
+            self.touch_segs();
             self.cpl = new_cpl;
             self.push(bus, size, old_ss)?;
             self.push(bus, size, old_sp)?;
@@ -747,13 +759,16 @@ impl Cpu {
             return Err(gp(0));
         }
         self.eflags &= !(VM | IF | RF);
+        self.touch_segs();
         self.cpl = 0;
+        self.touch_segs();
         self.segs[CS] = Segment {
             selector: cs & !3,
             base: 0,
             limit: 0xFFFF_FFFF,
             attr: 0xC09B,
         };
+        self.touch_segs();
         self.segs[SS] = Segment {
             selector: (cs & !3).wrapping_add(8),
             base: 0,
@@ -770,13 +785,16 @@ impl Cpu {
         if !self.pe() || null(cs) || self.cpl != 0 {
             return Err(gp(0));
         }
+        self.touch_segs();
         self.cpl = 3;
+        self.touch_segs();
         self.segs[CS] = Segment {
             selector: (cs & !3).wrapping_add(16) | 3,
             base: 0,
             limit: 0xFFFF_FFFF,
             attr: 0xC0FB,
         };
+        self.touch_segs();
         self.segs[SS] = Segment {
             selector: (cs & !3).wrapping_add(24) | 3,
             base: 0,

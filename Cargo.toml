@@ -6,6 +6,7 @@ members = [
   "crates/nv2a",
   "crates/apu",
   "crates/xbe",
+  "crates/web",
 ]
 exclude = ["spikes/*", "Xbox-Emulator-Files"]
 

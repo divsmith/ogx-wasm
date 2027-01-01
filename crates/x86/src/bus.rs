@@ -5,6 +5,11 @@ pub trait Bus {
     /// Read `size` (1, 2 or 4) bytes, little-endian, zero-extended. The CPU never
     /// passes an access that crosses a 4 KB page.
     fn mem_read(&mut self, paddr: u32, size: u8) -> u32;
+    /// The 16 bytes at `paddr`, if they are plain memory. Lets the CPU fetch code
+    /// without one read per byte.
+    fn code(&mut self, _paddr: u32) -> Option<[u8; 16]> {
+        None
+    }
     /// Write the low `size` (1, 2 or 4) bytes of `value`.
     fn mem_write(&mut self, paddr: u32, size: u8, value: u32);
     fn io_read(&mut self, port: u16, size: u8) -> u32;

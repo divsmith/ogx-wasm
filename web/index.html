@@ -4,13 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
-    <title>xbox-emu · Phase 0 scaffold</title>
+    <link rel="icon" href="data:," />
+    <title>xbox-emu</title>
   </head>
   <body>
     <main>
-      <p class="eyebrow">PHASE 0 · FOUNDATIONS</p>
+      <p class="eyebrow">PHASE 1 · NO PICTURE YET</p>
       <h1>xbox-emu</h1>
-      <p class="lede">The original Xbox in a browser tab. Scaffold only — no emulator core is loaded yet.</p>
+      <p class="lede">The original Xbox in a browser tab. The machine boots and runs; drawing comes in Phase 2.</p>
       <section id="checks" aria-label="Platform checks">
         <div class="check" data-check="isolation">
           <span class="dot"></span><span>Cross-origin isolation</span><strong>checking…</strong>
@@ -22,6 +23,17 @@
           <span class="dot"></span><span>WebGPU</span><strong>checking…</strong>
         </div>
       </section>
+      <form id="boot">
+        <label>Boot ROM (512 bytes) <input type="file" name="mcpx" required /></label>
+        <label>BIOS <input type="file" name="bios" required /></label>
+        <label>Hard disk image, raw or qcow2 <input type="file" name="hdd" /></label>
+        <label>Disc image (XISO) <input type="file" name="disc" /></label>
+        <label>EEPROM (optional) <input type="file" name="eeprom" /></label>
+        <button>Start</button>
+      </form>
+      <p id="state" role="status">Files are read in place and never uploaded or changed. Changes the console makes to its hard disk are lost when you close the tab.</p>
+      <pre id="report"></pre>
+      <pre id="serial" aria-label="Serial output"></pre>
       <footer>GPL-2.0 · ROMs, BIOS and disc images are supplied by the user and never bundled.</footer>
     </main>
     <script type="module" src="/src/main.ts"></script>

@@ -22,7 +22,8 @@ G-GEOM is open.
 
 Carried forward (details in `decisions.md`):
 
-- G-E: read-ahead cache added in 1b; guest-visible latency still to be measured in the browser.
+- G-E: read-ahead cache added in 1b and measured in Chrome on 2027-01-01 (entry below). To be measured
+  again when the machine runs near real time; until then the gate stays FAILED.
 - Before Phase 2 renderer work: pass gate G-GEOM; name the `nxdk_pgraph_tests` suites.
 - In Phase 2: re-measure readback headed, with real frames and CPU load (G-D).
 
@@ -227,7 +228,7 @@ Carried forward (details in `decisions.md`):
 
 ## 2027-01-01 — Milestone 1c: userland
 
-- Commit: none yet (work is uncommitted in the working tree).
+- Commit: `ec9096a`.
 - Added: serial test program (`test/serial/`), XBE header parser (`crates/xbe`), and in `xbox-boot`
   title reporting, `--press <button>@<ms>`, `--serial <file>` and `--dump-ram <file>`.
 - **Criterion: PASS in the native runner.** All runs use `--cpi 8`, chosen so that they get past the
@@ -253,3 +254,30 @@ Carried forward (details in `decisions.md`):
   are lost at exit. There is no FATX/XDVDFS parser of our own: the kernel reads both.
 - To repeat: `test/serial/build.sh`, then `xbox-boot … --dvd artifacts/serial/xbox-emu-serial.iso
   --cpi 8 --max 1200000000 --serial <file>`.
+
+## 2027-01-01 — The core runs in Chrome
+
+- Commit: none yet (work is uncommitted in the working tree).
+- Added: `crates/xbox/src/console.rs` (the run loop, shared by both builds), `crates/web` (WASM interface,
+  no generated glue), a machine worker and a start page in `web/`, and
+  `web/scripts/boot-in-chrome.mjs`, which boots real files in Chrome. The worker runs slices of about
+  1 ms, reads the disc with async `File.slice()` and the hard disk image with `FileReaderSync`.
+- **Same machine in both builds:** without a disc, after 300,000,255 instructions the registers and
+  all of RAM hash to `4a1b03ab38c2f6d0` in Chrome 159 and natively.
+- **Forza in Chrome** (retail disc, A pressed from 3 s, 1.7 G instructions, 58 s): CDX launches
+  `Forza.xbe` at instruction 1,015,283,710, as natively; then 1,382,799 slices in its code.
+- **Serial program in Chrome:** 251 bytes, identical to xemu.
+- **Speed in Chrome:** 11.5 MIPS at first; 23 to 29 after fetching code 16 bytes at a time and saving
+  segment registers only when an instruction changes them. Native went from 27 to 37 MIPS on a 500 M
+  instruction disc boot. State hashes did not change. The time left is spread over decoding, x87 and
+  dispatch, so more needs cached decoding or the JIT. At `--cpi 8` real time is about 92 MIPS, so Chrome
+  runs at 25 to 30 % of it. `+simd128` and `-bulk-memory` made no measurable difference.
+- **Disc latency (G-E):** 617 guest reads, 600 cached. Chrome's fetches took p50 2.18, p95 3.58, max
+  5.84 ms of real time; the guest saw p50 0.20, p95 0.20, max 2.80 ms of virtual time. Virtual time
+  runs at about a third of real time here, which hides latency, and the file may have been in the
+  system's cache. So this does not close the gate.
+- Checks: `cargo test --release --workspace` 83 passed; clippy (native and wasm32) no warnings;
+  `cargo fmt --check` ok; `npm test` 4/4; `tsc --noEmit` ok; `diff.py --cases 10000 --seed 31` 0
+  mismatches; `diff.py --float --cases 8000 --length 25 --seed 32` 1, the known case of two NaN operands.
+- **Not covered:** headed Chrome, other browsers, OPFS storage (hard disk writes are lost when the
+  tab closes), input from a real gamepad or keyboard, sound and picture.
