@@ -1,6 +1,6 @@
 # Plan — xbox-emu: the original Xbox in the browser
 
-**Status:** rev 5 (Phase 0 decisions and research corrections applied, 2026-12-30; see `plans/decisions.md`) · Phase 0 complete with two gates recorded as failed (D readback, E latency) · Phase 1 in progress: 1a met, 1b met in the native runner (see `plans/progress.md`), 1c next.
+**Status:** rev 5 (Phase 0 decisions and research corrections applied, 2026-12-30; see `plans/decisions.md`) · Phase 0 complete with two gates recorded as failed (D readback, E latency) · Phase 1 in progress: 1a, 1b and 1c met in the native runner (see `plans/progress.md`); Phase 2 entry gate G-GEOM next.
 **Companion facts:** `plans/research/2026-12-29_verified-facts.md` (disc, xemu tree,
 browser platform — all checked today against primary sources).
 

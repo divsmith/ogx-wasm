@@ -142,7 +142,7 @@ title enumerates USB. The plan's wording is left as written.
 ## 2026-12-31 — 1b: virtual time per instruction (lead's choice)
 
 `xbox-boot --cpi N` sets how many 733 MHz cycles an instruction takes (default 1). Boot runs that
-must pass the dashboard use 4, because the title launches about 9 s into virtual time. The value is
+must pass the dashboard use 4, because the title starts about 9 s into virtual time. The value is
 not calibrated against hardware.
 
 ## 2026-12-31 — G-E: read-ahead cache added; the gate stays FAILED

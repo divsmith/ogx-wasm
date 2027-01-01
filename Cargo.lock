@@ -25,4 +25,5 @@ dependencies = [
  "xbox-apu",
  "xbox-nv2a",
  "xbox-x86",
+ "xbox-xbe",
 ]

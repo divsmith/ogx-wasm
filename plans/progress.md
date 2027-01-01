@@ -3,9 +3,11 @@
 Every entry records the milestone, commit hash, commands run, and raw results.
 Entries are history; the status below is current.
 
-## Current status (2026-12-30)
+## Current status (2027-01-01)
 
-Phase 0 is closed. **Milestone 1a is met** (entry below); 1b has not started.
+Phase 0 is closed. Milestones 1a, 1b and 1c are met, so the Phase 1 exit
+criterion is met **in the native runner** (entries below). Phase 2 has not started; its entry gate
+G-GEOM is open.
 
 | Phase 0 item | Result |
 |---|---|
@@ -153,7 +155,7 @@ Carried forward (details in `decisions.md`):
 
 ## 2026-12-30 — Milestone 1a: boot ROM and 2BL
 
-- Commit: none yet (work is uncommitted in the working tree).
+- Commit: `8aa4d34`.
 - Added: interpreter (`crates/x86`), machine (`crates/xbox`: RAM, flash, MCPX overlay, PCI, PIC,
   PIT, Super-I/O serial, NV2A registers, and a minimal SMBus/SMC), runner `xbox-boot`,
   xemu trace oracle (`tools/trace/`), Unicorn differential test (`tools/cpu-diff/`).
@@ -181,13 +183,16 @@ Carried forward (details in `decisions.md`):
 
 ## 2026-12-31 — Milestone 1b: kernel init, storage, USB
 
-- Commit: none yet (work is uncommitted in the working tree).
+- Commit: `8aa4d34`.
 - Added: x87, MMX and SSE1 (`crates/x86`); NV2A register file, FIFO and null PGRAPH
   (`crates/nv2a`); APU front end and AC97 (`crates/apu`); ACPI, RTC, EEPROM generation, IDE with
   ATAPI, raw/qcow2 images, read-ahead cache, OHCI, hubs and the XID gamepad (`crates/xbox`).
 - **Criterion: PASS in the native runner**, with USB read as in `decisions.md` (the title, not the
   kernel, enumerates it). The BIOS boots to the dashboard without a disc, and with the Forza disc
   it launches the title, which sets up OHCI and keeps rendering into the null renderer.
+  (Correction, 2027-01-01: that title is the disc's `default.xbe`, the CDX menu, not Forza. The
+  no-disc run stopped during the boot animation, with the dashboard loaded but not yet running;
+  the 1c entry has a longer run in which it runs.)
 - Disc boot: `xbox-boot … --dvd <xiso> --gamepad 1 --cpi 4 --max 2400000000 --max-trace 3000000`:
   13.1 s virtual, 671 flips, no FIFO error, 66 s host. Compared per device with
   `compare.py artifacts/trace/disc.trace artifacts/trace/ours/disc.trace --by-device`:
@@ -219,3 +224,32 @@ Carried forward (details in `decisions.md`):
   precision, directed rounding of arithmetic, exception flags (x87 arithmetic is done in `f64` and
   exceptions are never delivered). Not modelled: isochronous USB, memory units, APU DSPs, network.
 - **Speed:** about 36 MIPS native; Spike A measured 123.
+
+## 2027-01-01 — Milestone 1c: userland
+
+- Commit: none yet (work is uncommitted in the working tree).
+- Added: serial test program (`test/serial/`), XBE header parser (`crates/xbe`), and in `xbox-boot`
+  title reporting, `--press <button>@<ms>`, `--serial <file>` and `--dump-ram <file>`.
+- **Criterion: PASS in the native runner.** All runs use `--cpi 8`, chosen so that they get past the
+  boot animation in about a minute. "Slices" are 256-instruction slices that end inside the title's image.
+  - **HDD dashboard** (no disc, 1.4 G instructions): `xboxdash.xbe` is loaded from C: and runs
+    (232,125 slices), 312 flips.
+  - **CDX launches Forza** (retail disc, A pressed every second from 3 s, 1.9 G instructions): CDX
+    loads at 0.3 s, `Forza.xbe` (title `4d53006e`) at 11.1 s virtual; then 2,163,475 slices in Forza
+    code, 635 disc reads, no FIFO error, 58 s host. Start works too. Presses from 12 s launch
+    it at 12.1 s. Control: with no press CDX was still running at 15.3 s.
+  - **Forza against xemu** (`make_forza_direct.py` copy, no CDX): all 1,123 ATA/ATAPI commands we
+    issued equal the first 1,123 of xemu's 2,754, in order, with the same LBAs. Ours ended on its
+    instruction budget. PCI config, RTC and the "other" groups match fully; OHCI, SMBus, NV2A
+    and the audio devices differ as described for 1b.
+  - **Serial program**: 251 bytes, identical to xemu with `-device lpc47m157`. It also reads
+    C:, and writes, flushes, rereads and deletes a 40,000-byte file on E: through the kernel's FATX
+    code; 0 failures.
+- Checks: `cargo test --release --workspace` 81 passed; clippy no warnings; `cargo fmt --check` ok;
+  wasm32 library build ok; `npm test` 4/4; `tsc --noEmit` ok.
+- **Not covered:** the WASM build has still not been run. Forza was followed for about 10 s of
+  virtual time after launch, while it was loading; nothing is drawn, so what it would show is unknown.
+  The retail CDX path was not compared with xemu, which has no scripted input. Guest disk writes
+  are lost at exit. There is no FATX/XDVDFS parser of our own: the kernel reads both.
+- To repeat: `test/serial/build.sh`, then `xbox-boot … --dvd artifacts/serial/xbox-emu-serial.iso
+  --cpi 8 --max 1200000000 --serial <file>`.

@@ -11,3 +11,4 @@ description = "xbox-emu xbox crate (machine, PCI and devices)"
 xbox-x86 = { path = "../x86" }
 xbox-nv2a = { path = "../nv2a" }
 xbox-apu = { path = "../apu" }
+xbox-xbe = { path = "../xbe" }

@@ -5,6 +5,11 @@
 //!           [--max <instructions>] [--max-trace <lines>]
 //!           [--cpi <cycles per instruction>] [--gamepad 1]
 //!           [--dvd-delay-us <host latency of a disc fetch>]
+//!           [--press <button>@<virtual ms>,...] [--serial <file>]
+//!           [--dump-ram <file>]
+//!
+//! --press holds a gamepad button (up, down, left, right, start, back, a, b, x,
+//! y) for 200 ms. Each title is reported when the kernel has loaded it.
 //!
 //! Disk images are never modified; guest writes last until exit.
 
@@ -13,11 +18,17 @@ use std::io::{BufWriter, Read};
 use std::process::ExitCode;
 
 use xbox_x86::{Cpu, Exit};
+use xbox_xbe::Header;
 use xbox_xbox::disk::DiskImage;
 use xbox_xbox::readahead::ReadAhead;
-use xbox_xbox::{DVD, HDD, IoOp, IoRequest, Machine, eeprom};
+use xbox_xbox::{DVD, GamepadState, HDD, IoOp, IoRequest, Machine, eeprom};
 
 const SLICE: u64 = 256;
+/// Slices between looks at which title is loaded.
+const TITLE_CHECK: u64 = 1024;
+const PRESS_NS: u64 = 200_000_000;
+/// Where every retail title is loaded.
+const XBE_BASE: u32 = 0x10000;
 /// Virtual time a disk request takes.
 const HDD_DELAY_NS: u64 = 200_000;
 /// The same for the DVD when the data is in the read-ahead cache.
@@ -48,10 +59,53 @@ fn serve(disk: &mut Option<DiskImage<File>>, r: &IoRequest) -> Result<Vec<u8>, S
     Ok(data)
 }
 
+/// A scheduled button press: (virtual time in ns, input while it is held).
+type Press = (u64, GamepadState);
+
+fn parse_presses(list: &str) -> Result<Vec<Press>, String> {
+    const DIGITAL: [&str; 6] = ["up", "down", "left", "right", "start", "back"];
+    const ANALOG: [&str; 4] = ["a", "b", "x", "y"];
+    list.split(',')
+        .map(|item| {
+            let (button, ms) = item
+                .split_once('@')
+                .ok_or_else(|| format!("--press: {item}: expected <button>@<ms>"))?;
+            let ms: u64 = ms.parse().map_err(|e| format!("--press: {item}: {e}"))?;
+            let mut state = GamepadState::default();
+            if let Some(n) = DIGITAL.iter().position(|b| *b == button) {
+                state.buttons = 1 << n;
+            } else if let Some(n) = ANALOG.iter().position(|b| *b == button) {
+                state.analog[n] = 0xff;
+            } else {
+                return Err(format!("--press: unknown button {button}"));
+            }
+            Ok((ms * 1_000_000, state))
+        })
+        .collect()
+}
+
+fn report_title(title: Option<(Header, u64)>) {
+    if let Some((h, inside)) = title {
+        println!(
+            "title {:08x} \"{}\": {inside} slices ended in its code",
+            h.title_id, h.title
+        );
+    }
+}
+
+/// The title in guest memory, if its header page is mapped.
+fn loaded_title(cpu: &Cpu, machine: &mut Machine) -> Option<Header> {
+    let at = cpu.translate_debug(machine, XBE_BASE)? as usize;
+    Header::parse(machine.ram().get(at..at + 0x1000)?)
+}
+
 fn run() -> Result<(), String> {
     let (mut eeprom_path, mut hdd, mut dvd, mut time) = (None, None, None, None);
     let (mut mcpx, mut bios, mut trace, mut max) = (None, None, None, 200_000_000u64);
     let mut gamepad = false;
+    let mut presses = Vec::new();
+    let mut serial = None;
+    let mut ram_dump = None;
     // Virtual time the host takes to fetch disc data.
     let mut dvd_delay = 1_000_000;
     // 733 MHz cycles of virtual time per instruction.
@@ -70,6 +124,9 @@ fn run() -> Result<(), String> {
             "--trace" => trace = Some(v),
             "--max" => max = v.parse().map_err(|e| format!("--max: {e}"))?,
             "--gamepad" => gamepad = v == "1",
+            "--press" => presses = parse_presses(&v)?,
+            "--serial" => serial = Some(v),
+            "--dump-ram" => ram_dump = Some(v),
             "--dvd-delay-us" => {
                 dvd_delay = 1000
                     * v.parse::<u64>()
@@ -123,7 +180,7 @@ fn run() -> Result<(), String> {
     if let Some(d) = &disks[DVD] {
         machine.insert_disc(d.size());
     }
-    machine.connect_gamepad(0, gamepad);
+    machine.connect_gamepad(0, gamepad || !presses.is_empty());
     if let Some(p) = trace {
         let f = File::create(&p).map_err(|e| format!("{p}: {e}"))?;
         machine.set_trace(Box::new(BufWriter::new(f)));
@@ -139,6 +196,10 @@ fn run() -> Result<(), String> {
     let started = std::time::Instant::now();
     let mut mcpx_off_at = None;
     let mut idle_ms = 0u32;
+    let mut held = GamepadState::default();
+    let mut slices = 0u64;
+    // The loaded title, and the slices that ended inside its image.
+    let mut title: Option<(Header, u64)> = None;
     let reason = loop {
         if cpu.instructions() >= max {
             break "instruction budget reached".to_string();
@@ -151,6 +212,34 @@ fn run() -> Result<(), String> {
         let ran = cpu.instructions() - before;
         machine.advance(ran * cpi * 1000 / 733);
         let now = machine.now_ns();
+        let input = presses
+            .iter()
+            .find(|(at, _)| (*at..*at + PRESS_NS).contains(&now))
+            .map_or_else(GamepadState::default, |(_, state)| *state);
+        if input != held {
+            held = input;
+            machine.set_gamepad(0, input);
+        }
+        slices += 1;
+        if slices.is_multiple_of(TITLE_CHECK) {
+            let found = loaded_title(&cpu, &mut machine);
+            if found.as_ref() != title.as_ref().map(|(h, _)| h) {
+                report_title(title.take());
+                if let Some(h) = &found {
+                    println!(
+                        "title {:08x} \"{}\" loaded: instruction {}, virtual ms {}",
+                        h.title_id,
+                        h.title,
+                        cpu.instructions(),
+                        now / 1_000_000
+                    );
+                }
+                title = found.map(|h| (h, 0));
+            }
+        }
+        if let Some((h, inside)) = &mut title {
+            *inside += u64::from(cpu.eip.wrapping_sub(h.base) < h.image_size);
+        }
         for r in machine.take_io_requests() {
             if r.drive == DVD && r.op == IoOp::Read {
                 asked.push((r.id, now));
@@ -214,6 +303,7 @@ fn run() -> Result<(), String> {
         }
     };
     machine.flush_trace().map_err(|e| format!("trace: {e}"))?;
+    report_title(title);
     println!("stop: {reason}");
     println!("instructions: {}", cpu.instructions());
     println!("host seconds: {:.2}", started.elapsed().as_secs_f64());
@@ -244,6 +334,12 @@ fn run() -> Result<(), String> {
         );
     }
     println!("serial bytes: {}", machine.serial_output().len());
+    if let Some(p) = serial {
+        std::fs::write(&p, machine.serial_output()).map_err(|e| format!("{p}: {e}"))?;
+    }
+    if let Some(p) = ram_dump {
+        std::fs::write(&p, machine.ram()).map_err(|e| format!("{p}: {e}"))?;
+    }
     println!("unhandled (op, address) pairs: {}", machine.unhandled.len());
     for ((op, addr), n) in machine.unhandled.iter().take(40) {
         println!("  {op} {addr:08x} x{n}");
