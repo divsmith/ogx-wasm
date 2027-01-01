@@ -7,7 +7,7 @@ Entries are history; the status below is current.
 
 Phase 0 is closed. Milestones 1a, 1b and 1c are met, so the Phase 1 exit
 criterion is met **in the native runner** (entries below). Phase 2 has not started; its entry gate
-G-GEOM is open.
+G-GEOM passed on 2027-01-01.
 
 | Phase 0 item | Result |
 |---|---|
@@ -24,7 +24,7 @@ Carried forward (details in `decisions.md`):
 
 - G-E: read-ahead cache added in 1b and measured in Chrome on 2027-01-01 (entry below). To be measured
   again when the machine runs near real time; until then the gate stays FAILED.
-- Before Phase 2 renderer work: pass gate G-GEOM; name the `nxdk_pgraph_tests` suites.
+- Before Phase 2 renderer work: name the `nxdk_pgraph_tests` suites.
 - In Phase 2: re-measure readback headed, with real frames and CPU load (G-D).
 
 ## 2026-12-29 — Phase 0 started
@@ -257,7 +257,7 @@ Carried forward (details in `decisions.md`):
 
 ## 2027-01-01 — The core runs in Chrome
 
-- Commit: none yet (work is uncommitted in the working tree).
+- Commit: `9549b01`.
 - Added: `crates/xbox/src/console.rs` (the run loop, shared by both builds), `crates/web` (WASM interface,
   no generated glue), a machine worker and a start page in `web/`, and
   `web/scripts/boot-in-chrome.mjs`, which boots real files in Chrome. The worker runs slices of about
@@ -281,3 +281,15 @@ Carried forward (details in `decisions.md`):
   mismatches; `diff.py --float --cases 8000 --length 25 --seed 32` 1, the known case of two NaN operands.
 - **Not covered:** headed Chrome, other browsers, OPFS storage (hard disk writes are lost when the
   tab closes), input from a real gamepad or keyboard, sound and picture.
+
+## 2027-01-01 — G-GEOM passed
+
+- Commit: none yet (work is uncommitted in the working tree).
+- Command: `spikes/g-geom/run.sh`. Raw results: `spikes/g-geom/results/{scenes,perf}.json`.
+- **Scenes:** 268 (112 fill, 156 line and point). Fill: 17,984,324 pixels, 105 depths off by 1 step, none by
+  more; flat colour identical; 173 smooth pixels off by 1/255. Line and point: 793,698 pixels, 18 depths
+  off by 1. The `EQUAL` pass missed 0 pixels.
+- **GPU time** (100,000 vertices, 200 draws, 640x480, ten runs of 200 frames, pooled): indexed meshes p50
+  2.27, p95 3.47 ms; strips p50 2.24, p95 3.25; with polygon offset p50 2.43, p95 3.47. Without the
+  assembly step: p50 2.47, p95 2.64 (meshes). With almost no pixels: 1.52 against 0.39 ms.
+- Earlier attempts, the rules they led to, and what is not covered: `decisions.md`, same date.

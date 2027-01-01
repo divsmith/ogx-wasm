@@ -152,7 +152,7 @@ without waiting. Reads that do wait still take the full host latency, so with Sp
 the guest sees a p95 of 6.8 ms, above the 5 ms gate. These figures use a modelled host latency in
 the native runner. Measuring with real browser reads is still open.
 
-## 2027-01-01 — G-GEOM: proposed design and thresholds (written before any measurement). **Open.**
+## 2027-01-01 — G-GEOM: proposed design and thresholds (written before any measurement). **PASS, see the next entry.**
 
 **Design (lead's recommendation): transform in a compute pass, then assemble in the vertex shader.**
 
@@ -191,3 +191,38 @@ coincident vertices, including opposite signs of `w`.
 | Cost on the M1 Pro at 640x480 | 100,000 vertices in 200 draws: GPU time at most 4 ms (p95) |
 
 If a correctness check fails, the fallback to test is running the vertex program per corner.
+
+## 2027-01-01 — G-GEOM: **PASS** with the proposed design
+
+The thresholds are those of the entry above, unchanged. 268 scenes, 18.8 M covered pixels, Chrome 159 on
+an M1 Pro against xemu's shaders in native OpenGL (`spikes/g-geom/`).
+
+| Check | Threshold | Result |
+|---|---|---|
+| Fill coverage differs | at most 0.1 % | 0.0000 % (worst scene 0.0008 %) |
+| Depth identical | at least 99.9 %, none over 1 step | 99.9994 % fill, 99.9977 % line and point; none over 1 step |
+| `EQUAL` second pass | 100 % | 100 % |
+| Flat colour | identical | identical |
+| Smooth colour | within 1/255 | within 1/255 |
+| Line and point match within 1 pixel | all | all |
+| GPU time, p95 | at most 4 ms | 3.47 ms indexed meshes, 3.25 ms strips |
+
+- **Depth is judged on the totals.** Two single scenes, both with polygon offset and Z buffering, are
+  below 99.9 % on their own (99.86 % and 99.72 %, off by 1 step).
+- **The time passes with little margin.** It is the p95 of 2,000 frames in ten runs; two of the ten runs
+  exceeded 4 ms on their own. The median is 2.3 ms, with three layers of pixels over the target. The
+  assembly design itself accounts for about 1.1 ms of it; most of the rest is xemu's pixel shader.
+- **The first version failed twice.** Depth was only 78 % identical in the first 27 scenes, and the GPU
+  time was 7.5 to 8.5 ms. The two rules below fixed them.
+
+**Rules for the Phase 2 renderer:**
+
+1. **Protect `precise`.** Chrome compiles WGSL with fast maths, which removes xemu's rounding corrections.
+   Each `precise` result goes through an XOR with a zero known only at run time (`web/precise.mjs`).
+2. **Batch vertex programs.** WebGPU runs dispatches one after another, and 200 small ones took 3 to 4 ms.
+   One dispatch per vertex program, with a job record per workgroup, takes 0.3 to 0.5 ms.
+3. **Remove pixel shader inputs that are never read,** which xemu leaves to the driver.
+
+Not covered: other GPUs and browsers, floating-point depth formats, culling, two-sided lighting,
+textures and real game draws. Culling must use the original winding, since `geom.c` emits quads in
+its own order.

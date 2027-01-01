@@ -202,8 +202,9 @@ the machine worker, not in shared memory.
   interchangeable, and so command streams can be diffed against xemu's (§7).
 - **Shaders:** xemu's GLSL generators (`pgraph/glsl/`: `vsh.c`, `vsh-ff.c`, `vsh-prog.c`,
   `psh.c`; with `geom.c` ≈ 4,400 lines) are ported to Rust string builders, with the Spike C
-  source rewrites built in. `geom.c` is not ported: WebGPU has no geometry stage and xemu
-  uses one for every non-point primitive (matrix §3, gate G-GEOM). GLSL →
+  source rewrites built in. `geom.c` cannot be used as it is: WebGPU has no geometry stage and xemu
+  uses one for every non-point primitive. Instead vertex programs run in compute passes and the
+  vertex shader assembles primitives (gate G-GEOM, passed; rules in `decisions.md`, 2027-01-01). GLSL →
   SPIR-V with **glslang** compiled to WASM (xemu already vendors it for Vulkan), then
   SPIR-V → WGSL with **naga** (pure Rust) in a compile worker, cached in IndexedDB per
   title. This keeps our shaders close to xemu's logic instead of re-deriving 1,800 lines of
@@ -377,7 +378,7 @@ the delay the guest sees.
 ### Phase 2 — It renders (WebGPU backend)
 **Entry gate G-GEOM:** before renderer work, a design and prototype replacing the geometry
 shader (depth/W, flat shading, quads, fill modes), executed and compared with xemu, against
-thresholds written down before measuring. Re-measure the failed Spike D readback gate here,
+thresholds written down before measuring (**passed 2027-01-01**). Re-measure the failed Spike D readback gate here,
 headed, with real frames and CPU load; read back only dirty surfaces.
 
 Renderer worker and WebGPU backend (render passes, async pipelines + cache, vertex
