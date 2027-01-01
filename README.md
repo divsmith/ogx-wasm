@@ -5,20 +5,21 @@ boot ROM, BIOS/kernel and user-supplied disc/HDD images run on emulated Xbox
 hardware; x86 code is interpreted and JIT-translated to WebAssembly, and NV2A
 graphics render through WebGPU.
 
-**Status:** Phase 0 (foundations and benchmark spikes). No emulator core is
-implemented yet. See `plans/2026-12-29_xbox-emulator_glm-5.4.md`.
+**Status:** Phase 1 is done. The boot ROM, BIOS, dashboard and a retail disc's first title run natively and
+in Chrome, at about a quarter of real speed. Nothing is drawn yet: the WebGPU renderer (Phase 2) is next.
+Start with `plans/HANDOFF.md`.
 
 ## Repository layout
 
-- `crates/` — Rust workspace (`x86`, `xbox`, `nv2a`, `apu`, `xbe`); scaffold only in Phase 0.
+- `crates/` — Rust workspace (`x86`, `xbox`, `nv2a`, `apu`, `xbe`, `web`).
 - `web/` — Vite + TypeScript shell, worker layout, tests; COOP/COEP dev and preview servers.
 - `deploy/` — static-host header configurations (nginx; Vercel/Cloudflare via `web/`).
-- `spikes/` — Phase 0 benchmark spikes A–E with raw measured output.
+- `spikes/` — Phase 0 benchmark spikes A–E and the G-GEOM prototype, with raw measured output.
 - `tools/` — oracle/patch/tooling scripts.
 - `test/` — test plans and synthetic fixtures (no game data).
-- `plans/` — plan, progress/decision logs and Phase 0 research deliverables.
+- `plans/` — plan, handoff, progress/decision logs and Phase 0 research deliverables.
 
-## Phase 0 commands
+## Commands
 
 ```sh
 # Rust workspace

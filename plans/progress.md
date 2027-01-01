@@ -284,7 +284,7 @@ Carried forward (details in `decisions.md`):
 
 ## 2027-01-01 — G-GEOM passed
 
-- Commit: none yet (work is uncommitted in the working tree).
+- Commit: `edee150`.
 - Command: `spikes/g-geom/run.sh`. Raw results: `spikes/g-geom/results/{scenes,perf}.json`.
 - **Scenes:** 268 (112 fill, 156 line and point). Fill: 17,984,324 pixels, 105 depths off by 1 step, none by
   more; flat colour identical; 173 smooth pixels off by 1/255. Line and point: 793,698 pixels, 18 depths
